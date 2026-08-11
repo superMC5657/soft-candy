@@ -1,0 +1,358 @@
+package api
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"software-seller-web/internal/cdk"
+	"software-seller-web/internal/pay"
+	"software-seller-web/internal/store"
+)
+
+// 管理后台 API（共识第 6 节：上架、发卡、订单、退款、版本发布）。
+// 认证：单管理员 + 密码 + TOTP 登录，换 JWT 短令牌，后续请求 Bearer 携带。
+
+// RegisterAdmin 挂载 /api/v1/admin 路由。login 公开，其余经 authMiddleware。
+func (s *Server) RegisterAdmin(r *gin.Engine) {
+	admin := r.Group("/api/v1/admin")
+	{
+		admin.POST("/login", s.adminLogin)
+
+		authed := admin.Group("", s.adminAuth)
+		{
+			authed.GET("/apps", s.adminListApps)
+			authed.POST("/apps", s.adminCreateApp)
+			authed.PUT("/apps/:slug", s.adminUpdateApp)
+
+			authed.GET("/orders", s.adminListOrders)
+			authed.POST("/orders/:orderNo/reissue-cdk", s.adminReissueCDK)
+			authed.POST("/orders/:orderNo/refund", s.adminRefund)
+
+			authed.GET("/apps/:slug/versions", s.adminListVersions)
+			authed.POST("/apps/:slug/versions", s.adminPublishVersion)
+		}
+	}
+}
+
+func (s *Server) adminAuth(c *gin.Context) {
+	if s.Auth == nil {
+		s.apiError(c, http.StatusServiceUnavailable, "ADMIN_DISABLED", "管理后台未启用")
+		c.Abort()
+		return
+	}
+	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok || token == "" || !s.Auth.VerifyToken(token) {
+		s.apiError(c, http.StatusUnauthorized, "UNAUTHORIZED", "未登录或会话已过期，请重新登录")
+		c.Abort()
+	}
+}
+
+type adminLoginReq struct {
+	Password string `json:"password"`
+	Code     string `json:"code"`
+}
+
+func (s *Server) adminLogin(c *gin.Context) {
+	if s.Auth == nil {
+		s.apiError(c, http.StatusServiceUnavailable, "ADMIN_DISABLED", "管理后台未启用")
+		return
+	}
+	var req adminLoginReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	token, ok := s.Auth.Login(req.Password, req.Code)
+	if !ok {
+		s.apiError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "密码或动态码不正确")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"token": token})
+}
+
+// ---------- 产品上架 ----------
+
+func (s *Server) adminListApps(c *gin.Context) {
+	apps, err := s.Store.ListAllApps(c.Request.Context())
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, apps)
+}
+
+var slugRe = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
+
+type adminAppReq struct {
+	Slug        string          `json:"slug"`
+	Name        string          `json:"name"`
+	Category    string          `json:"category"`
+	Tagline     string          `json:"tagline"`
+	Description string          `json:"description"`
+	Price       float64         `json:"price"`
+	Accent      string          `json:"accent"`
+	DownloadURL string          `json:"downloadUrl"`
+	OnSale      bool            `json:"onSale"`
+	Features    []store.Feature `json:"features"`
+}
+
+func (a *adminAppReq) validate() (code, message string) {
+	if !slugRe.MatchString(a.Slug) {
+		return "INVALID_SLUG", "标识仅支持小写字母、数字、连字符（2-32 位）"
+	}
+	if strings.TrimSpace(a.Name) == "" {
+		return "INVALID_APP", "产品名称不能为空"
+	}
+	if a.Price <= 0 {
+		return "INVALID_APP", "价格必须大于 0"
+	}
+	return "", ""
+}
+
+func (a *adminAppReq) toStoreApp() *store.App {
+	app := &store.App{
+		Slug: a.Slug, Name: a.Name, Category: a.Category, Tagline: a.Tagline,
+		Description: a.Description, Price: a.Price, Accent: a.Accent,
+		DownloadURL: a.DownloadURL, OnSale: a.OnSale, Features: a.Features,
+	}
+	if app.Accent == "" {
+		app.Accent = "#0071E3"
+	}
+	if app.Features == nil {
+		app.Features = []store.Feature{}
+	}
+	return app
+}
+
+func (s *Server) adminCreateApp(c *gin.Context) {
+	var req adminAppReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if code, msg := req.validate(); code != "" {
+		s.apiError(c, http.StatusUnprocessableEntity, code, msg)
+		return
+	}
+	if err := s.Store.CreateApp(c.Request.Context(), req.toStoreApp()); err != nil {
+		if errors.Is(err, store.ErrDuplicate) {
+			s.apiError(c, http.StatusConflict, "DUPLICATE_SLUG", "该标识已存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"slug": req.Slug})
+}
+
+func (s *Server) adminUpdateApp(c *gin.Context) {
+	var req adminAppReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	req.Slug = c.Param("slug") // 标识即主键，不允许修改
+	if code, msg := req.validate(); code != "" {
+		s.apiError(c, http.StatusUnprocessableEntity, code, msg)
+		return
+	}
+	if err := s.Store.UpdateApp(c.Request.Context(), req.toStoreApp()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"slug": req.Slug})
+}
+
+// ---------- 订单 ----------
+
+func (s *Server) adminListOrders(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+
+	orders, total, err := s.Store.ListOrders(c.Request.Context(), store.OrderFilter{
+		Status: c.Query("status"),
+		Email:  c.Query("email"),
+		Limit:  limit,
+		Offset: offset,
+	})
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"orders": orders, "total": total})
+}
+
+// adminReissueCDK 补发卡密（共识第 6 节：漏单手动补发）：
+// 作废旧码 → 生成新码 → 邮件补发。仅 paid 订单可用。
+func (s *Server) adminReissueCDK(c *gin.Context) {
+	ctx := c.Request.Context()
+	orderNo := c.Param("orderNo")
+
+	order, err := s.Store.GetOrderByNo(ctx, orderNo)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "ORDER_NOT_FOUND", "订单不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if order.Status != "paid" {
+		s.apiError(c, http.StatusUnprocessableEntity, "NOT_PAID", "仅已支付订单可补发卡密")
+		return
+	}
+
+	code, err := cdk.Generate()
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID); err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code); err != nil {
+		s.serverError(c, err)
+		return
+	}
+
+	subject := "【软集】" + order.AppName + " 补发激活码"
+	body := "为你补发 " + order.AppName + " 的激活码（原激活码已作废）：\n\n激活码：" + code +
+		"\n订单号：" + order.OrderNo + "\n\n每个激活码可激活 2 台设备。"
+	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
+		log.Printf("[admin] 补发邮件发送失败 orderNo=%s: %v", orderNo, err)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"orderNo": orderNo, "cdk": code})
+}
+
+// adminRefund 一键退款链（共识第 6 节）：
+// 渠道退款 → 作废 CDK（设备解绑随激活系统落地）→ 订单置 refunded。
+func (s *Server) adminRefund(c *gin.Context) {
+	ctx := c.Request.Context()
+	orderNo := c.Param("orderNo")
+
+	order, err := s.Store.GetOrderByNo(ctx, orderNo)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "ORDER_NOT_FOUND", "订单不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if order.Status != "paid" {
+		s.apiError(c, http.StatusUnprocessableEntity, "NOT_PAID", "仅已支付订单可退款")
+		return
+	}
+
+	if err := s.Pay.Refund(ctx, pay.RefundRequest{OrderNo: order.OrderNo, Amount: order.Price}); err != nil {
+		s.apiError(c, http.StatusBadGateway, "REFUND_FAILED", "渠道退款失败，未变更订单状态："+err.Error())
+		return
+	}
+	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID); err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if err := s.Store.MarkOrderRefunded(ctx, orderNo); err != nil {
+		s.serverError(c, err)
+		return
+	}
+
+	subject := "【软集】" + order.AppName + " 订单已退款"
+	body := "你的订单 " + orderNo + "（" + order.AppName + "）已完成退款，原激活码已作废。\n如有疑问请回复本邮件。"
+	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
+		log.Printf("[admin] 退款邮件发送失败 orderNo=%s: %v", orderNo, err)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"orderNo": orderNo, "status": "refunded"})
+}
+
+// ---------- 版本发布 ----------
+
+func (s *Server) adminListVersions(c *gin.Context) {
+	versions, err := s.Store.ListVersions(c.Request.Context(), c.Param("slug"))
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, versions)
+}
+
+type adminVersionReq struct {
+	Version     string `json:"version"`
+	Platform    string `json:"platform"`
+	Channel     string `json:"channel"`
+	DownloadURL string `json:"downloadUrl"`
+	Notes       string `json:"notes"`
+	ForceUpdate bool   `json:"forceUpdate"`
+}
+
+var versionRe = regexp.MustCompile(`^\d+(\.\d+){0,3}$`)
+
+func (s *Server) adminPublishVersion(c *gin.Context) {
+	var req adminVersionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if !versionRe.MatchString(req.Version) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_VERSION", "版本号格式不正确（如 1.2.10）")
+		return
+	}
+	if req.DownloadURL == "" {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_VERSION", "下载地址不能为空")
+		return
+	}
+	if req.Platform == "" {
+		req.Platform = "windows"
+	}
+	if req.Channel == "" {
+		req.Channel = "stable"
+	}
+
+	v := &store.Version{
+		AppSlug: c.Param("slug"), Version: req.Version, Platform: req.Platform,
+		Channel: req.Channel, DownloadURL: req.DownloadURL, Notes: req.Notes,
+		ForceUpdate: req.ForceUpdate,
+	}
+	if err := s.Store.PublishVersion(c.Request.Context(), v); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+			return
+		}
+		if errors.Is(err, store.ErrDuplicate) {
+			s.apiError(c, http.StatusConflict, "DUPLICATE_VERSION", "该版本已发布过")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, v)
+}
+
+// getLatestVersion 公开端点：客户端检查更新（共识第 4 节）
+// GET /api/v1/apps/:slug/latest?platform=windows&channel=stable
+func (s *Server) getLatestVersion(c *gin.Context) {
+	v, err := s.Store.LatestVersion(c.Request.Context(), c.Param("slug"),
+		c.DefaultQuery("platform", "windows"), c.DefaultQuery("channel", "stable"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "VERSION_NOT_FOUND", "暂无已发布版本")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, v)
+}

@@ -1,0 +1,300 @@
+package api
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"regexp"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"software-seller-web/internal/auth"
+	"software-seller-web/internal/cdk"
+	"software-seller-web/internal/config"
+	"software-seller-web/internal/mail"
+	"software-seller-web/internal/pay"
+	"software-seller-web/internal/store"
+)
+
+var emailRe = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+
+type Server struct {
+	Cfg       *config.Config
+	Store     store.Store
+	Pay       pay.Provider
+	Mail      mail.Sender
+	Auth      *auth.Authenticator // 管理后台认证器（nil 时管理端不可用）
+	ipLimiter *ipLimiter
+}
+
+func NewServer(cfg *config.Config, st store.Store, provider pay.Provider, sender mail.Sender) *Server {
+	return &Server{
+		Cfg:       cfg,
+		Store:     st,
+		Pay:       provider,
+		Mail:      sender,
+		ipLimiter: NewIPLimiter(10*time.Minute, 10),
+	}
+}
+
+// Register 挂载 /api/v1 路由，契约见 docs/api.md
+func (s *Server) Register(r *gin.Engine) {
+	v1 := r.Group("/api/v1")
+	{
+		v1.GET("/apps", s.listApps)
+		v1.GET("/apps/:slug", s.getApp)
+		v1.GET("/apps/:slug/latest", s.getLatestVersion) // 客户端检查更新（共识第 4 节）
+		v1.POST("/orders", s.createOrder)
+		v1.GET("/orders/:orderNo", s.getOrder)
+		v1.POST("/pay/notify", s.payNotify)
+		if s.Pay.Name() == "mock" {
+			// 仅 mock 渠道：模拟收银台"支付成功"回调
+			v1.POST("/mock/pay/:orderNo", s.mockPay)
+		}
+	}
+	s.RegisterAdmin(r)
+}
+
+func (s *Server) listApps(c *gin.Context) {
+	apps, err := s.Store.ListApps(c.Request.Context())
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, apps)
+}
+
+func (s *Server) getApp(c *gin.Context) {
+	app, err := s.Store.GetAppBySlug(c.Request.Context(), c.Param("slug"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在或已下架")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, app)
+}
+
+type createOrderReq struct {
+	AppSlug string `json:"appSlug"`
+	Email   string `json:"email"`
+}
+
+func (s *Server) createOrder(c *gin.Context) {
+	var req createOrderReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if !emailRe.MatchString(req.Email) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
+		return
+	}
+
+	app, err := s.Store.GetAppBySlug(c.Request.Context(), req.AppSlug)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_APP", "产品不存在或已下架")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+
+	// 风控：同邮箱 / IP 下单频率限制（共识第 3 节）
+	if n, _ := s.Store.CountRecentOrdersByEmail(c.Request.Context(), req.Email, 10*time.Minute); n >= 5 {
+		s.apiError(c, http.StatusTooManyRequests, "RATE_LIMITED", "下单过于频繁，请稍后再试")
+		return
+	}
+	if s.ipLimiter != nil && !s.ipLimiter.Allow(c.ClientIP()) {
+		s.apiError(c, http.StatusTooManyRequests, "RATE_LIMITED", "下单过于频繁，请稍后再试")
+		return
+	}
+
+	order := &store.Order{
+		OrderNo: genOrderNo(),
+		AppID:   app.ID,
+		AppSlug: app.Slug,
+		AppName: app.Name,
+		Email:   req.Email,
+		Price:   app.Price,
+		Status:  "pending",
+	}
+	if err := s.Store.CreateOrder(c.Request.Context(), order); err != nil {
+		s.serverError(c, err)
+		return
+	}
+
+	result, err := s.Pay.Create(c.Request.Context(), pay.CreateRequest{
+		OrderNo:   order.OrderNo,
+		Amount:    app.Price,
+		Title:     app.Name + " · 一次买断",
+		ReturnURL: s.Cfg.SiteBaseURL + "/order/" + order.OrderNo,
+		NotifyURL: s.Cfg.SiteBaseURL + "/api/v1/pay/notify",
+	})
+	if err != nil {
+		s.serverError(c, fmt.Errorf("创建支付失败: %w", err))
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{"orderNo": order.OrderNo, "payUrl": result.PayURL})
+}
+
+func (s *Server) getOrder(c *gin.Context) {
+	order, err := s.Store.GetOrderByNo(c.Request.Context(), c.Param("orderNo"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "ORDER_NOT_FOUND", "订单不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+
+	// 惰性过期：pending 超过配置时长视为 expired
+	if order.Status == "pending" && time.Since(order.CreatedAt) > s.Cfg.OrderExpiry {
+		if err := s.Store.MarkOrderExpired(c.Request.Context(), order.OrderNo); err == nil {
+			order.Status = "expired"
+		}
+	}
+
+	c.JSON(http.StatusOK, order)
+}
+
+// payNotify 处理虎皮椒异步回调（mock 渠道不启用）
+func (s *Server) payNotify(c *gin.Context) {
+	notify, err := s.Pay.ParseNotify(c.Request)
+	if err != nil {
+		log.Printf("[notify] 解析失败: %v", err)
+		c.String(http.StatusBadRequest, "fail")
+		return
+	}
+	if notify.Paid {
+		if _, err := s.settle(c, notify.OrderNo); err != nil {
+			log.Printf("[notify] 结算失败 orderNo=%s: %v", notify.OrderNo, err)
+			// 返回 fail 让渠道重试
+			c.String(http.StatusOK, "fail")
+			return
+		}
+	}
+	// 应答 success 停止渠道重试
+	c.String(http.StatusOK, "success")
+}
+
+// mockPay 模拟收银台的支付成功回调（仅 mock 渠道注册）
+func (s *Server) mockPay(c *gin.Context) {
+	order, err := s.settle(c, c.Param("orderNo"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "ORDER_NOT_FOUND", "订单不存在")
+		return
+	}
+	if errors.Is(err, store.ErrNotPending) {
+		// 幂等：已结算的订单直接返回当前状态
+		if order != nil {
+			c.JSON(http.StatusOK, order)
+			return
+		}
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, order)
+}
+
+// settle 是支付成功后的统一结算流程：置 paid → 生成 CDK → 邮件送达。
+// 幂等：重复结算返回 ErrNotPending 与当前订单快照。
+func (s *Server) settle(c *gin.Context, orderNo string) (*store.Order, error) {
+	ctx := c.Request.Context()
+
+	err := s.Store.MarkOrderPaid(ctx, orderNo)
+	if err != nil && !errors.Is(err, store.ErrNotPending) {
+		return nil, err
+	}
+
+	order, gerr := s.Store.GetOrderByNo(ctx, orderNo)
+	if gerr != nil {
+		return nil, gerr
+	}
+	if errors.Is(err, store.ErrNotPending) {
+		return order, store.ErrNotPending
+	}
+
+	// 支付成功自动生成 CDK（共识第 2 节）
+	code, err := cdk.Generate()
+	if err != nil {
+		return nil, fmt.Errorf("生成 CDK 失败: %w", err)
+	}
+	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code); err != nil {
+		return nil, fmt.Errorf("写入 CDK 失败: %w", err)
+	}
+	order.CDK = code
+
+	// 邮件送达：失败仅记录日志，页面展示为主送达通道
+	subject := fmt.Sprintf("【软集】%s 激活码", order.AppName)
+	body := fmt.Sprintf("感谢购买 %s！\n\n你的激活码：%s\n订单号：%s\n\n每个激活码可激活 2 台设备。\n如遗失激活码，可凭本邮箱与订单号联系支持找回。\n激活后不支持退款。",
+		order.AppName, code, order.OrderNo)
+	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
+		log.Printf("[mail] 发送失败 orderNo=%s to=%s: %v", orderNo, order.Email, err)
+	}
+
+	return order, nil
+}
+
+func (s *Server) apiError(c *gin.Context, status int, code, message string) {
+	c.JSON(status, gin.H{"error": code, "message": message})
+}
+
+func (s *Server) serverError(c *gin.Context, err error) {
+	log.Printf("[api] 内部错误: %v", err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "INTERNAL", "message": "服务器内部错误，请稍后重试"})
+}
+
+// genOrderNo 生成 ≥18 位订单号：RJ + 毫秒时间戳 + 6 位随机数
+func genOrderNo() string {
+	buf := make([]byte, 4)
+	_, _ = rand.Read(buf)
+	r := int64(0)
+	for _, b := range buf {
+		r = r<<8 | int64(b)
+	}
+	return "RJ" + strconv.FormatInt(time.Now().UnixMilli(), 10) + fmt.Sprintf("%06d", r%1000000)
+}
+
+// ipLimiter 是简易内存 IP 限流：滑动窗口内最多 max 次下单。
+// 单机部署足够；多实例部署时换 Redis 实现。
+type ipLimiter struct {
+	mu     sync.Mutex
+	hits   map[string][]time.Time
+	window time.Duration
+	max    int
+}
+
+func NewIPLimiter(window time.Duration, max int) *ipLimiter {
+	return &ipLimiter{hits: map[string][]time.Time{}, window: window, max: max}
+}
+
+func (l *ipLimiter) Allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := time.Now().Add(-l.window)
+	recent := l.hits[ip][:0:0]
+	for _, t := range l.hits[ip] {
+		if t.After(cutoff) {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= l.max {
+		l.hits[ip] = recent
+		return false
+	}
+	l.hits[ip] = append(recent, time.Now())
+	return true
+}

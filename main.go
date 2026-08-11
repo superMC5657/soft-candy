@@ -1,0 +1,171 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"software-seller-web/internal/api"
+	"software-seller-web/internal/auth"
+	"software-seller-web/internal/config"
+	"software-seller-web/internal/mail"
+	"software-seller-web/internal/pay"
+	"software-seller-web/internal/store"
+)
+
+//go:embed sql/schema.sql
+var schemaSQL string
+
+// 前端构建产物打进单二进制（共识第 5 节）。构建前先执行 cd web && npm run build
+//
+//go:embed all:web/dist
+var webDist embed.FS
+
+func main() {
+	cfg := config.Load()
+
+	ctx := context.Background()
+	st, err := initStore(ctx, cfg)
+	if err != nil {
+		log.Fatalf("存储初始化失败: %v", err)
+	}
+
+	payProvider, err := initPayProvider(cfg)
+	if err != nil {
+		log.Fatalf("支付渠道初始化失败: %v", err)
+	}
+	mailSender := initMailSender(cfg)
+
+	log.Printf("启动配置: store=%s payment=%s mail=%s", cfg.StoreDriver, payProvider.Name(), mailSender.Name())
+
+	if cfg.StoreDriver == "memory" {
+		log.Println("警告: STORE_DRIVER=memory 仅供本地联调，重启后数据丢失；生产必须用 postgres")
+	}
+
+	server := api.NewServer(cfg, st, payProvider, mailSender)
+	server.Auth = initAuthenticator(cfg)
+
+	r := gin.Default()
+	server.Register(r)
+	mountSPA(r)
+
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: r}
+
+	go func() {
+		log.Printf("商店服务监听 :%s", cfg.Port)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("监听失败: %v", err)
+		}
+	}()
+
+	// 优雅关停
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	log.Println("正在关停…")
+	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("关停异常: %v", err)
+	}
+}
+
+func initStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
+	switch cfg.StoreDriver {
+	case "postgres":
+		if cfg.DatabaseURL == "" {
+			return nil, os.ErrNotExist
+		}
+		return store.NewPostgresStore(ctx, cfg.DatabaseURL, schemaSQL)
+	default:
+		return store.NewMemoryStore(), nil
+	}
+}
+
+func initPayProvider(cfg *config.Config) (pay.Provider, error) {
+	switch cfg.PaymentProvider {
+	case "hupijiao":
+		if cfg.HupijiaoAppID == "" || cfg.HupijiaoSecret == "" {
+			return nil, os.ErrPermission
+		}
+		return &pay.HupijiaoProvider{
+			AppID:     cfg.HupijiaoAppID,
+			Secret:    cfg.HupijiaoSecret,
+			APIURL:    cfg.HupijiaoAPIURL,
+			RefundURL: cfg.HupijiaoRefundURL,
+		}, nil
+	default:
+		return &pay.MockProvider{SiteBaseURL: cfg.SiteBaseURL}, nil
+	}
+}
+
+func initMailSender(cfg *config.Config) mail.Sender {
+	if cfg.MailProvider == "smtp" && cfg.SMTPUser != "" {
+		return &mail.SMTPSender{
+			Host: cfg.SMTPHost,
+			Port: cfg.SMTPPort,
+			User: cfg.SMTPUser,
+			Pass: cfg.SMTPPass,
+			From: cfg.SMTPFrom,
+		}
+	}
+	return &mail.ConsoleSender{}
+}
+
+// initAuthenticator 构建单管理员认证器。未配置的凭据在启动时一次性生成并打印，
+// 方便本地首登；生产环境必须通过环境变量固化（否则重启即变）。
+func initAuthenticator(cfg *config.Config) *auth.Authenticator {
+	password := cfg.AdminPassword
+	if password == "" {
+		password = auth.RandomPassword()
+		log.Printf("[admin] 未配置 ADMIN_PASSWORD，生成一次性密码: %s（生产必须用环境变量设置）", password)
+	}
+	totpSecret := cfg.AdminTOTPSecret
+	if totpSecret == "" {
+		totpSecret = auth.RandomTOTPSecret()
+		log.Printf("[admin] 未配置 ADMIN_TOTP_SECRET，生成 TOTP 密钥，请用绑定器 App 添加: %s", auth.OTPAuthURI("软集", "admin", totpSecret))
+	}
+	jwtSecret := []byte(cfg.AdminJWTSecret)
+	if cfg.AdminJWTSecret == "" {
+		jwtSecret = auth.RandomBytes(32)
+		log.Println("[admin] 未配置 ADMIN_JWT_SECRET，本次会话用随机密钥（重启后登录失效）")
+	}
+	return auth.NewAuthenticator(password, totpSecret, jwtSecret, cfg.AdminTokenTTL)
+}
+
+// mountSPA 用 go:embed 的前端产物服务静态资源，非 /api 路径回退 index.html（Vue Router history 模式）
+func mountSPA(r *gin.Engine) {
+	spaFS, err := fs.Sub(webDist, "web/dist")
+	if err != nil {
+		log.Fatalf("读取内嵌前端产物失败: %v", err)
+	}
+	fileServer := http.FileServer(http.FS(spaFS))
+
+	r.NoRoute(gin.WrapH(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, "/api/") {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"NOT_FOUND","message":"接口不存在"}`))
+			return
+		}
+		// 存在的静态文件直接服务，其余回退 index.html
+		if p := strings.TrimPrefix(req.URL.Path, "/"); p != "" {
+			if f, err := spaFS.Open(p); err == nil {
+				f.Close()
+				fileServer.ServeHTTP(w, req)
+				return
+			}
+		}
+		req.URL.Path = "/"
+		fileServer.ServeHTTP(w, req)
+	})))
+}

@@ -1,0 +1,193 @@
+# 项目进度文档：软集（software-seller-web）
+
+> 更新日期：2026-08-11
+> 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
+> 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
+
+## 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
+| `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
+| `docs/api.md` | API 契约（订单、支付、产品、管理后台、检查更新） |
+| `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
+| `docker-compose.yml` | 本地开发 PostgreSQL |
+| `scripts/` | 开发辅助（`dev.ps1` 一键启停环境、TOTP 动态码打印、管理端 e2e 验证脚本） |
+
+## 1. 总体进度概览
+
+对照共识第 6 节 MVP 范围：
+
+| MVP 项 | 状态 | 说明 |
+|---|---|---|
+| 产品展示页、定价、购买流程 | ✅ 已完成 | 前台五页 + 真实支付闭环（mock 渠道） |
+| 虎皮椒支付 + 自动发 CDK | ✅ 代码完成 | 下单/验签/结算/发卡全链路；虎皮椒实现待真实商户号实测 |
+| 管理后台（上架、发卡、订单、退款、版本发布、设备解绑） | 🟡 大部分完成 | 除"设备解绑"外全部完成（依赖激活系统） |
+| 版本分发 + 更新检查 API | 🟡 后端完成 | 版本 API + 后台发布表单就绪；OSS 直传上传未做 |
+| 邮件送达 CDK | 🟡 通道完成 | SMTP 抽象层就绪，当前为 console 打印，未接真实邮箱 |
+| 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
+| 客户端激活系统（共识第 3 节） | ❌ 未开始 | 商店侧 API、设备表、Ed25519 密钥均未实现 |
+| 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
+
+## 2. 已完成工作
+
+### 2.1 设计阶段
+
+- 前端设计文档与 3 张 UI 草图（`docs/design/`），经确认后定稿
+- 设计决策：商店名「软集」、首页即产品列表、纯文字 Hero、Apple 蓝 `#0071E3`、系统字体栈、胶囊按钮、24px 大圆角、白/`#F5F5F7` 交替分区
+
+### 2.2 商店前台（`web/`，Vue3 + Vite + Vue Router，纯 CSS 变量无 UI 框架）
+
+| 路由 | 页面 | 要点 |
+|---|---|---|
+| `/` | 首页 | Hero 宣言 + 双列产品卡片 |
+| `/p/:slug` | 产品详情 | 模拟截图窗口、功能分区、购买区、购买须知 |
+| `/buy/:slug` | 下单页 | 邮箱校验 + 售后须知勾选 + 发起支付 |
+| `/order/:orderNo` | 订单结果页 | 五态（pending 轮询 2s×90 / paid 展示 CDK / expired / refunded / not-found） |
+| `/faq` | 常见问题 | 手风琴 9 条目 + 联系卡片 |
+| `/mock-pay/:orderNo` | 模拟收银台 | 仅 mock 阶段，接真实支付后删除 |
+
+### 2.3 订单与支付后端（Go + Gin，`internal/`）
+
+- API 契约定稿于 `docs/api.md`，前端 mock 先行、后端就绪后零改动切换
+- 订单状态机：`pending → paid / expired / refunded`（惰性过期 30 分钟）
+- 统一结算流程（幂等）：置 paid → 生成 CDK → 邮件送达
+- CDK：4×4 格式，字符集避开易混字符（0/O、1/I/L），`max_devices=2`
+- 支付抽象层 `pay.Provider`：`mock`（站内模拟收银台）/ `hupijiao`（MD5 验签，type=3 支付宝）
+- 邮件抽象层 `mail.Sender`：`console` / `smtp`
+- 风控：同邮箱 10 分钟 ≤5 单 + IP 滑动窗口限流
+- 订单号 ≥18 位即访问凭证（无账号体系）
+
+### 2.4 管理后台（共识第 6 节）
+
+**认证**：单管理员 + 密码 + TOTP（RFC 6238）换 2 小时 HS256 JWT，`internal/auth` 纯标准库实现，含 RFC 标准向量单元测试；未配置凭据时启动日志一次性生成打印。
+
+**后端端点**（`/api/v1/admin`，契约见 `docs/api.md` 第 7 节）：
+
+- 产品：列表（含下架）、新增、整体更新 + 上下架切换
+- 订单：状态/邮箱筛选分页列表
+- 补发卡密：作废旧码 → 生成新码 → 邮件补发（防掉单）
+- 一键退款：渠道退款 → 作废 CDK → 置 refunded → 邮件通知；渠道失败不变更状态可重试
+- 版本：发布（版本号/平台/通道/下载地址/说明/强制更新标记）+ 历史列表
+
+**前端 `/admin`**（独立布局，复用全站设计令牌）：登录页 + 侧边栏导航 + 订单 / 产品上架 / 版本发布三页；令牌存 localStorage，401 自动踢回登录页。
+
+### 2.5 版本分发
+
+- `app_versions` 表 + 管理端发布端点 + 公开端点 `GET /api/v1/apps/{slug}/latest?platform=&channel=`
+- 版本比较按数字分段（约定纯数字版本号，如 1.2.10 > 1.9.0）
+- 桌面客户端接入协议见共识第 4 节（启动检查、弹窗提示、手动下载、不做静默更新）
+
+### 2.6 基础设施与验证
+
+- **单二进制部署**：`web/dist` 与 `sql/schema.sql` 经 `go:embed` 打包，启动自动迁移建表 + 首启种子数据
+- **Docker 开发数据库**：`docker-compose.yml` 拉起 PostgreSQL 16（数据卷持久化 + 健康检查）
+- **双存储实现**：`STORE_DRIVER=memory`（联调）/ `postgres`（生产），接口一致
+- **测试**：`internal/auth` 单测（TOTP 向量 + JWT 往返）；`scripts/e2e-admin.ps1` 管理端全链路验证（8 步全绿，已在 PG 上跑通）；`scripts/totcp` TOTP 动态码打印工具
+
+## 3. 当前本地运行方式
+
+**一键脚本**（推荐）：双击仓库根目录 `dev.bat`，或
+
+```bash
+pwsh scripts/dev.ps1         # 启动：PostgreSQL(Docker) + Go 后端(:8080) + 前端(:5173)
+pwsh scripts/dev.ps1 -Down   # 停止全部（数据卷保留，下次启动数据仍在）
+```
+
+脚本自动完成：环境检查（docker/go/node、端口占用预检）→ 拉起容器并等 healthy →
+注入环境变量启动 `go run .` → 首次自动 `npm install` → 启动 vite → HTTP 探测就绪。
+日志在 `.dev/`（backend.log / web.log），进程 PID 记录在同目录供 `-Down` 清除。
+
+手动启动（等价操作）：
+
+```bash
+docker compose up -d                          # PostgreSQL :5432
+cd web && npm install && npm run dev          # 前端 :5173（/api 代理到 :8080）
+
+# 后端（PowerShell 设置环境变量后）
+$env:STORE_DRIVER='postgres'
+$env:DATABASE_URL='postgres://ruanji:ruanji_dev_password@localhost:5432/ruanji?sslmode=disable'
+$env:SITE_BASE_URL='http://localhost:5173'
+$env:PAYMENT_PROVIDER='mock'                  # 真实接入时改 hupijiao
+$env:MAIL_PROVIDER='console'                  # 真实接入时改 smtp
+$env:ADMIN_PASSWORD='devpassword'             # 生产必须固化
+$env:ADMIN_TOTP_SECRET='JBSWY3DPEHPK3PXP'     # 生产必须固化
+$env:ADMIN_JWT_SECRET='dev-jwt-secret'        # 生产必须固化
+go run .                                      # :8080
+```
+
+管理后台登录：`/admin/login`，密码 `devpassword` + TOTP 动态码
+（绑定器录入 `otpauth://totp/软集:admin?secret=JBSWY3DPEHPK3PXP&issuer=软集&digits=6&period=30`，
+或 `go run ./scripts/totcp JBSWY3DPEHPK3PXP`）。
+
+## 4. 规划中工作（未完成）
+
+### 4.1 客户端激活系统（最大缺口，共识第 3 节）
+
+| 事项 | 说明 |
+|---|---|
+| Ed25519 密钥对 | 全商店一对：私钥仅存服务器，公钥编译进各产品客户端 |
+| 激活 API | 提交 CDK + 机器码（machineid 硬件指纹哈希）→ 校验 → 绑定设备 → 签发 Ed25519 JWT |
+| 设备表 | `devices`（cdk_id、machine_id、bound_at），1 CDK ≤ 2 台设备 |
+| 续验与离线宽限 | 客户端本地存签名令牌，每 7~14 天联网续验，宽限期内离线可用 |
+| 管理端设备解绑 | 人工释放绑定名额（换机场景）；并入一键退款链（共识第 2 节） |
+| 客户端接入 | 各 wails 产品内实现激活窗口与授权校验模块 |
+
+### 4.2 第三方服务真实接入
+
+| 事项 | 说明 |
+|---|---|
+| 虎皮椒商户号 | 下单参数、回调验签、退款接口均按公开文档编写，须小额订单实测后切换 `PAYMENT_PROVIDER=hupijiao` |
+| QQ 邮箱 SMTP | 配置 `SMTP_USER`/`SMTP_PASS`（授权码）切 `MAIL_PROVIDER=smtp`，实测送达与垃圾箱率 |
+| OSS + CDN 直传 | 共识要求管理后台直传安装包、数据库只存元信息；当前版本发布仅填下载地址，上传能力未实现 |
+| 占位信息替换 | 支持邮箱（现 `support@example.com`）、ICP 备案号、产品真实截图（现为 CSS 模拟窗口）与真实下载地址 |
+
+### 4.3 真实产品
+
+- 速记鸭、剪贴侠目前仅有种子数据描述，wails 桌面应用本体尚未开发
+- 需产出安装包、真实截图、版本号，并接入激活系统
+
+### 4.4 生产部署（共识第 5 节）
+
+- 已备案域名 + Nginx 反代 + acme 自动 HTTPS
+- PostgreSQL 系统服务、商店二进制 systemd 托管
+- 环境变量固化（管理员凭据、JWT 密钥、支付与 SMTP 凭据）
+- 单二进制构建流水线：`cd web && npm run build` → `go build`
+
+### 4.5 明确不做（MVP 后重估）
+
+| 项目 | 重估条件 |
+|---|---|
+| 开放平台（商户入驻/分成） | 有稳定流水后 |
+| macOS 版 | 采购 Apple Developer 证书后 |
+| 多规格定价 / 优惠码 | 用户增长后数据驱动 |
+| 7 天无理由退货 | 虚拟商品，人工特殊退款已覆盖 |
+| 商店桌面客户端（wails 打包前台） | 架构预留，不进 MVP |
+| 代码签名 | 证书采购后，消除 SmartScreen 警告 |
+
+## 5. 仓库结构
+
+```
+software-seller-web/
+├── main.go                  # 入口：go:embed 前端产物与 schema，优雅关停
+├── docker-compose.yml       # 本地 PostgreSQL
+├── sql/schema.sql           # 建表脚本（启动自动迁移，幂等）
+├── internal/
+│   ├── api/                 # HTTP 层：前台 + 管理后台 handlers、结算、限流
+│   ├── auth/                # TOTP + JWT（纯标准库）+ 单测
+│   ├── cdk/                 # CDK 生成
+│   ├── config/              # 环境变量配置
+│   ├── mail/                # 邮件抽象：console / smtp
+│   ├── pay/                 # 支付抽象：mock / hupijiao
+│   └── store/               # 存储抽象：memory / postgres + 种子数据
+├── scripts/                 # totcp（动态码）、e2e-admin.ps1（全链路验证）
+├── web/                     # Vue3 工程：前台五页 + /admin 管理后台
+└── docs/                    # 共识、设计文档、API 契约、草图、本文档
+```
+
+## 6. 风险备忘
+
+共识第 7 节风险（虎皮椒平台风险、SmartScreen 转化率、个人 SMTP 限额）继续有效；
+新增：虎皮椒**退款接口**参数按文档推断，实测前不可用于真实资金操作；
+管理端凭据目前以开发值运行，上生产前必须全部替换为环境变量固化的强凭据。

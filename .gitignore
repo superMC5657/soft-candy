@@ -1,0 +1,8 @@
+.idea
+.qoder
+.reasonix
+.claude
+*.exe
+
+# 一键脚本运行时产物（日志与 PID）
+.dev/

@@ -1,0 +1,458 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { listApps, createApp, updateApp } from '../../api/admin'
+
+const apps = ref([])
+const notice = ref('')
+const noticeKind = ref('ok')
+
+const emptyForm = () => ({
+  slug: '',
+  name: '',
+  category: '效率工具',
+  tagline: '',
+  description: '',
+  price: 0,
+  accent: '#0071E3',
+  downloadUrl: '',
+  onSale: true,
+  features: []
+})
+
+const editing = ref(false) // false = 列表模式，true = 表单模式
+const isCreate = ref(true)
+const form = reactive(emptyForm())
+const saving = ref(false)
+const formError = ref('')
+
+async function load() {
+  try {
+    apps.value = await listApps()
+  } catch (e) {
+    show(e.message ?? '加载失败', 'err')
+  }
+}
+
+function show(text, kind = 'ok') {
+  notice.value = text
+  noticeKind.value = kind
+  if (kind === 'ok') setTimeout(() => (notice.value = ''), 4000)
+}
+
+function openCreate() {
+  Object.assign(form, emptyForm())
+  isCreate.value = true
+  editing.value = true
+  formError.value = ''
+}
+
+function openEdit(app) {
+  Object.assign(form, { ...app, features: app.features.map((f) => ({ ...f })) })
+  isCreate.value = false
+  editing.value = true
+  formError.value = ''
+}
+
+function addFeature() {
+  form.features.push({ title: '', text: '' })
+}
+
+function removeFeature(i) {
+  form.features.splice(i, 1)
+}
+
+async function submit() {
+  formError.value = ''
+  saving.value = true
+  try {
+    const payload = { ...form, price: Number(form.price), features: form.features.filter((f) => f.title.trim()) }
+    if (isCreate.value) {
+      await createApp(payload)
+      show(`已上架：${form.name}`)
+    } else {
+      await updateApp(form.slug, payload)
+      show(`已保存：${form.name}`)
+    }
+    editing.value = false
+    load()
+  } catch (e) {
+    formError.value = e.message ?? '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggleSale(app) {
+  try {
+    await updateApp(app.slug, { ...app, onSale: !app.onSale })
+    show(app.onSale ? `已下架：${app.name}` : `已上架：${app.name}`)
+    load()
+  } catch (e) {
+    show(e.message ?? '操作失败', 'err')
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section class="page">
+    <header class="page-head">
+      <div>
+        <h1>产品上架</h1>
+        <p class="page-sub">编辑商店展示内容；下架后前台不可见、不可购买</p>
+      </div>
+      <button v-if="!editing" class="btn btn-primary head-btn" type="button" @click="openCreate">新增产品</button>
+    </header>
+
+    <p v-if="notice" class="notice" :class="noticeKind" role="status">{{ notice }}</p>
+
+    <!-- 列表模式 -->
+    <div v-if="!editing" class="table-card">
+      <table>
+        <thead>
+          <tr>
+            <th>标识</th>
+            <th>名称</th>
+            <th>分类</th>
+            <th>价格</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="app in apps" :key="app.slug">
+            <td class="mono">{{ app.slug }}</td>
+            <td>
+              <span class="dot" :style="{ background: app.accent }"></span>{{ app.name }}
+            </td>
+            <td>{{ app.category }}</td>
+            <td>¥{{ app.price }}</td>
+            <td>
+              <span class="tag" :class="app.onSale ? 'on' : 'off'">{{ app.onSale ? '在售' : '已下架' }}</span>
+            </td>
+            <td class="ops">
+              <button type="button" @click="openEdit(app)">编辑</button>
+              <button type="button" @click="toggleSale(app)">{{ app.onSale ? '下架' : '上架' }}</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 表单模式 -->
+    <form v-else class="form-card" @submit.prevent="submit">
+      <h2>{{ isCreate ? '新增产品' : `编辑 · ${form.name}` }}</h2>
+      <div class="grid">
+        <label>
+          <span>标识（slug，创建后不可改）</span>
+          <input v-model="form.slug" :disabled="!isCreate" placeholder="如 sujiya" required />
+        </label>
+        <label>
+          <span>名称</span>
+          <input v-model="form.name" placeholder="如 速记鸭" required />
+        </label>
+        <label>
+          <span>分类</span>
+          <input v-model="form.category" placeholder="如 效率工具" />
+        </label>
+        <label>
+          <span>价格（元）</span>
+          <input v-model.number="form.price" type="number" min="0.01" step="0.01" required />
+        </label>
+        <label>
+          <span>主题色</span>
+          <input v-model="form.accent" type="color" class="color-input" />
+        </label>
+        <label class="check">
+          <input v-model="form.onSale" type="checkbox" />
+          <span>立即上架</span>
+        </label>
+      </div>
+      <label class="full">
+        <span>一句话标语</span>
+        <input v-model="form.tagline" placeholder="出现在卡片上的短句" />
+      </label>
+      <label class="full">
+        <span>详细描述</span>
+        <textarea v-model="form.description" rows="3" placeholder="详情页开头的完整描述"></textarea>
+      </label>
+      <label class="full">
+        <span>免费下载地址</span>
+        <input v-model="form.downloadUrl" placeholder="https://…" />
+      </label>
+
+      <div class="features-block">
+        <div class="features-head">
+          <h3>功能点</h3>
+          <button type="button" class="link-btn" @click="addFeature">添加功能点</button>
+        </div>
+        <div v-for="(f, i) in form.features" :key="i" class="feature-row">
+          <input v-model="f.title" placeholder="功能标题" />
+          <input v-model="f.text" placeholder="功能描述" />
+          <button type="button" class="link-btn danger" @click="removeFeature(i)">删除</button>
+        </div>
+        <p v-if="form.features.length === 0" class="hint">尚未添加功能点</p>
+      </div>
+
+      <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary" @click="editing = false">取消</button>
+        <button class="btn btn-primary" type="submit" :disabled="saving">
+          {{ saving ? '保存中…' : '保存' }}
+        </button>
+      </div>
+    </form>
+  </section>
+</template>
+
+<style scoped>
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.page-head h1 {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.page-sub {
+  color: var(--text-secondary);
+  font-size: 14px;
+  margin-top: 4px;
+}
+
+.head-btn {
+  height: 40px;
+  padding: 0 24px;
+  font-size: 14px;
+}
+
+.notice {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  font-size: 14px;
+}
+
+.notice.ok {
+  background: rgba(36, 138, 61, 0.1);
+  color: var(--success);
+}
+
+.notice.err {
+  background: rgba(215, 0, 21, 0.08);
+  color: var(--danger);
+}
+
+.table-card {
+  background: var(--bg-primary);
+  border-radius: var(--radius-card);
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+th {
+  text-align: left;
+  padding: 14px 16px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  border-bottom: 1px solid #e8e8ed;
+}
+
+td {
+  padding: 14px 16px;
+  border-bottom: 1px solid #f0f0f2;
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 8px;
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 980px;
+  font-size: 12px;
+}
+
+.tag.on {
+  background: rgba(36, 138, 61, 0.12);
+  color: var(--success);
+}
+
+.tag.off {
+  background: var(--bg-alt);
+  color: var(--text-secondary);
+}
+
+.ops button {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 14px;
+  margin-right: 12px;
+}
+
+.ops button:hover {
+  text-decoration: underline;
+}
+
+.form-card {
+  background: var(--bg-primary);
+  border-radius: var(--radius-card);
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.form-card h2 {
+  font-size: 20px;
+  margin-bottom: 8px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+label.full {
+  width: 100%;
+}
+
+input,
+textarea {
+  padding: 10px 14px;
+  border: 1px solid #d2d2d7;
+  border-radius: var(--radius-field);
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+input:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.color-input {
+  height: 40px;
+  padding: 4px;
+}
+
+.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  padding-top: 22px;
+}
+
+.features-block {
+  border-top: 1px solid #f0f0f2;
+  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.features-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.features-head h3 {
+  font-size: 16px;
+}
+
+.feature-row {
+  display: flex;
+  gap: 8px;
+}
+
+.feature-row input:first-child {
+  width: 200px;
+  flex-shrink: 0;
+}
+
+.feature-row input:nth-child(2) {
+  flex: 1;
+}
+
+.link-btn {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.link-btn.danger {
+  color: var(--danger);
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.hint {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.form-error {
+  font-size: 14px;
+  color: var(--danger);
+}
+
+.form-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  padding-top: 8px;
+}
+
+.form-actions .btn {
+  height: 40px;
+  padding: 0 28px;
+  font-size: 14px;
+}
+
+.form-actions .btn:disabled {
+  opacity: 0.6;
+}
+</style>

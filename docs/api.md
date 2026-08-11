@@ -1,0 +1,188 @@
+# API 契约：订单与支付
+
+> 前端（`web/`）与后端（Go + Gin）共同遵守的契约。前端 mock 层 `web/src/api/orders.js` 按此实现，
+> 后端就绪后将 mock 函数替换为真实 HTTP 调用，页面代码零改动。
+> 依据：`docs/consensus.md` 第 2 节（商业模式）、第 3 节（风控）。
+
+## 通用约定
+
+- 前缀：`/api/v1`
+- 请求/响应均为 JSON，UTF-8
+- 错误响应统一结构：`{ "error": "ERROR_CODE", "message": "给用户看的中文说明" }`
+- **订单号即访问凭证**：`orderNo` 足够长且随机（≥18 位），持有订单号即可查询该订单；
+  不引入登录态（MVP 无账号体系，共识第 6 节）
+
+## 1. 创建订单
+
+`POST /api/v1/orders`
+
+请求：
+
+```json
+{ "appSlug": "sujiya", "email": "user@example.com" }
+```
+
+成功 `201`：
+
+```json
+{ "orderNo": "RJ20260811123456789", "payUrl": "https://api.hupijiao.com/..." }
+```
+
+| 错误 | 状态码 | 场景 |
+|---|---|---|
+| `INVALID_APP` | 422 | slug 不存在或已下架 |
+| `INVALID_EMAIL` | 422 | 邮箱格式非法 |
+| `RATE_LIMITED` | 429 | 同邮箱 / IP 下单频率超限（共识第 3 节风控） |
+
+服务端行为：创建 `pending` 订单 → 调虎皮椒下单接口获取 `payUrl` →
+将回跳地址 `return_url` 设为 `https://站点/order/{orderNo}`。
+前端拿到响应后直接 `location.href = payUrl` 跳转收银台。
+
+## 2. 查询订单
+
+`GET /api/v1/orders/{orderNo}`
+
+响应 `200`：
+
+```json
+{
+  "orderNo": "RJ20260811123456789",
+  "status": "paid",
+  "appSlug": "sujiya",
+  "appName": "速记鸭",
+  "price": 68,
+  "email": "user@example.com",
+  "cdk": "SDX4-K9TP-2M7Q-W3HZ",
+  "createdAt": "2026-08-11T12:34:56+08:00",
+  "paidAt": "2026-08-11T12:36:02+08:00"
+}
+```
+
+状态机：
+
+```
+pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台特殊退款──▶ refunded
+   │
+   └──超时未支付（建议 30 分钟）──▶ expired
+```
+
+| status | 含义 | 前端行为 |
+|---|---|---|
+| `pending` | 等待支付 / 回调未达 | 轮询中展示"确认支付结果…" |
+| `paid` | 支付成功 | 展示 CDK（页面送达，邮件由服务端另发） |
+| `expired` | 超时未支付 | 展示"未完成支付"，引导重新下单 |
+| `refunded` | 已退款（CDK 已作废） | 展示"订单已退款" |
+
+字段规则：
+- `cdk` 仅在 `paid` / `refunded` 时返回（`refunded` 时 CDK 已作废，前端只展示退款态）
+- 订单不存在返回 `404 { "error": "ORDER_NOT_FOUND" }`
+- 前端轮询策略：每 2 秒一次，最多 90 次（3 分钟）；终态（`paid`/`expired`/`refunded`）停止轮询
+
+## 3. 服务端回调流程（后端实现备忘，前端不感知）
+
+1. 虎皮椒异步通知 → 验签 → 幂等处理
+2. 订单置 `paid`，自动生成 CDK（1 CDK = 2 台设备）
+3. 邮件发送 CDK 至订单邮箱（SMTP 抽象层）
+4. 防掉单：管理后台可按订单号手动补发卡密（共识第 3 节）
+
+## 4. 产品 API
+
+`GET /api/v1/apps` → 在售产品数组；`GET /api/v1/apps/{slug}` → 单个产品（404 `APP_NOT_FOUND`）。
+
+产品对象字段（与前端渲染字段一一对应）：
+
+```json
+{
+  "slug": "sujiya",
+  "name": "速记鸭",
+  "category": "效率工具",
+  "tagline": "把灵感一秒变成笔记。",
+  "description": "…",
+  "price": 68,
+  "accent": "#FF9F0A",
+  "downloadUrl": "https://cdn.example.com/apps/sujiya/latest/windows",
+  "features": [ { "title": "…", "text": "…" } ]
+}
+```
+
+种子数据仅首次建库时写入，此后产品由管理后台维护（见第 7 节）。
+
+## 4.1 检查更新（客户端用）
+
+`GET /api/v1/apps/{slug}/latest?platform=windows&channel=stable`（参数缺省 windows / stable）
+
+响应 `200`：
+
+```json
+{
+  "appSlug": "sujiya",
+  "version": "1.2.10",
+  "platform": "windows",
+  "channel": "stable",
+  "downloadUrl": "https://cdn.example.com/sujiya/1.2.10/setup.exe",
+  "notes": "修复若干问题",
+  "forceUpdate": false,
+  "publishedAt": "2026-08-11T12:00:00+08:00"
+}
+```
+
+无已发布版本返回 `404 VERSION_NOT_FOUND`。版本取该 slug+平台+通道下号最大者（约定纯数字版本号，如 `1.2.10`）。
+
+## 5. 模拟回调端点（仅 mock 渠道）
+
+`POST /api/v1/mock/pay/{orderNo}` —— 模拟收银台"支付成功"，执行与真实回调相同的结算流程
+（置 paid → 生成 CDK → 邮件送达），幂等。仅当 `PAYMENT_PROVIDER=mock` 时注册，
+接入虎皮椒后自动消失，前端 `MockPayPage` 届时一并删除。
+
+## 6. 后端配置与运行
+
+后端为 Go + Gin 单二进制（`web/dist` 经 `go:embed` 打包），全部配置走环境变量：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PORT` | `8080` | 监听端口 |
+| `SITE_BASE_URL` | `http://localhost:8080` | 回跳/回调拼接基址；前端 dev 联调时设为 `http://localhost:5173` |
+| `STORE_DRIVER` | `memory` | `postgres` 生产 / `memory` 本地联调（重启丢数据） |
+| `DATABASE_URL` | — | PostgreSQL 连接串，schema 启动时自动迁移 |
+| `PAYMENT_PROVIDER` | `mock` | `hupijiao` 需配 `HUPIJIAO_APPID`、`HUPIJIAO_APPSECRET` |
+| `MAIL_PROVIDER` | `console` | `smtp` 需配 `SMTP_USER`、`SMTP_PASS`（QQ 邮箱授权码） |
+| `ADMIN_PASSWORD` | 启动时生成并打印 | 单管理员密码，生产必须固化 |
+| `ADMIN_TOTP_SECRET` | 启动时生成并打印 otpauth 地址 | TOTP 密钥（Base32），用绑定器 App 录入 |
+| `ADMIN_JWT_SECRET` | 启动时随机 | 管理端令牌签名密钥，未设置则重启后登录失效 |
+| `HUPIJIAO_REFUND_URL` | `https://api.xunhupay.com/payment/refund.html` | 退款接口地址（需实测确认） |
+
+本地开发数据库（Docker）：`docker compose up -d` 启动 PostgreSQL 16（账号 `ruanji`，
+见 `docker-compose.yml`），配合 `STORE_DRIVER=postgres`、
+`DATABASE_URL=postgres://ruanji:ruanji_dev_password@localhost:5432/ruanji?sslmode=disable`。
+
+本地联调启动顺序：`go run .`（:8080）→ `cd web && npm run dev`（:5173，已配 /api 代理）。
+
+> 虎皮椒实现按公开接口文档编写（`internal/pay/hupijiao.go`），首次接入真实商户号时
+> 必须用小额订单实测校验下单参数、回调验签与退款接口。
+
+## 7. 管理后台 API（共识第 6 节）
+
+认证：单管理员，`POST /api/v1/admin/login` 提交 `{ "password", "code" }`（code 为 6 位 TOTP 动态码），
+成功返回 `{ "token" }`（HS256 JWT，2 小时有效）；其余管理端点需 `Authorization: Bearer {token}`，
+校验失败返回 `401 UNAUTHORIZED`。前端令牌存 localStorage，401 自动踢回登录页。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/admin/apps` | 全部产品（含下架，带 `onSale`） |
+| `POST` | `/admin/apps` | 新增产品（slug 小写字母数字连字符 2-32 位；重复 `409 DUPLICATE_SLUG`） |
+| `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架切换；slug 不可改） |
+| `GET` | `/admin/orders?status=&email=&limit=&offset=` | 订单分页列表，返回 `{ orders, total }` |
+| `POST` | `/admin/orders/{orderNo}/reissue-cdk` | 补发卡密：作废旧码 → 生成新码 → 邮件补发（仅 `paid`） |
+| `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK → 置 `refunded` → 邮件通知（仅 `paid`） |
+| `GET` | `/admin/apps/{slug}/versions` | 版本发布历史 |
+| `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, downloadUrl, notes?, forceUpdate? }`（重复 `409 DUPLICATE_VERSION`） |
+
+退款链说明：渠道退款失败（`502 REFUND_FAILED`）时订单保持原状态不变，可重试；
+mock 渠道下退款为本地状态变更（无真实资金流）。设备解绑随客户端激活系统落地后并入退款链。
+
+错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION`（422）、
+`NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）。
+
+开发辅助：`go run ./scripts/totcp <BASE32_SECRET>` 打印当前 TOTP 动态码（curl 登录用）；
+`scripts/e2e-admin.ps1` 为管理端全链路验证脚本。
+
