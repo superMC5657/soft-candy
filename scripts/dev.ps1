@@ -1,18 +1,36 @@
-# 软集本地开发环境一键启动/停止
+# 软糖铺本地开发环境一键启动/停止
 #
 # 用法：
 #   pwsh scripts/dev.ps1        启动：PostgreSQL(Docker) + Go 后端(:8080) + 前端(:5173)
-#   pwsh scripts/dev.ps1 -Down  停止：前端 + 后端 + 数据库容器（数据卷保留）
+#   pwsh scripts/dev.ps1 -Stop  停止：前端 + 后端 + 数据库容器（数据卷保留）
 #
-# 日志：.dev/backend.log、.dev/web.log；进程 PID 记录在 .dev/ 下，供 -Down 使用。
-param([switch]$Down)
+# 日志：.dev/backend.log、.dev/web.log；进程 PID 记录在 .dev/ 下，供 -Stop 使用。
+param([switch]$Stop)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $devDir = Join-Path $root '.dev'
+$backendBinary = Join-Path $devDir 'backend.exe'
+$devEnvFile = Join-Path $root '.env.dev'
 New-Item -ItemType Directory -Force -Path $devDir | Out-Null
 
 function Say([string]$msg) { Write-Host "[dev] $msg" }
+
+function Load-EnvFile([string]$path) {
+    if (-not (Test-Path $path)) { return }
+    foreach ($line in Get-Content $path) {
+        $line = $line.Trim()
+        if ($line -eq '' -or $line.StartsWith('#')) { continue }
+        $sep = $line.IndexOf('=')
+        if ($sep -le 0) { continue }
+        $key = $line.Substring(0, $sep).Trim()
+        $value = $line.Substring($sep + 1).Trim()
+        if ($value.Length -ge 2 -and (($value[0] -eq '"' -and $value[$value.Length - 1] -eq '"') -or ($value[0] -eq "'" -and $value[$value.Length - 1] -eq "'"))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        Set-Item -Path "Env:$key" -Value $value
+    }
+}
 
 function Http-Up([string]$url) {
     try { Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 | Out-Null; return $true }
@@ -50,8 +68,12 @@ function Stop-ByPidFile([string]$file) {
 function Wait-DbHealthy([int]$timeoutSec = 120) {
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     while ((Get-Date) -lt $deadline) {
-        $status = docker inspect --format '{{.State.Health.Status}}' ruanji-postgres 2>$null
-        if ($status -eq 'healthy') { Say 'PostgreSQL 就绪 :5432'; return $true }
+        # 容器名可能被 docker-compose.yml 改掉，改用 compose 查询实际容器 ID
+        $container = (& docker compose --env-file $devEnvFile ps -q postgres 2>$null | Select-Object -First 1)
+        if ($container) {
+            $status = docker inspect --format '{{.State.Health.Status}}' $container 2>$null
+            if ($status -eq 'healthy') { Say 'PostgreSQL 就绪 :5432'; return $true }
+        }
         Start-Sleep 2
     }
     Say 'PostgreSQL 启动超时，请检查 docker compose ps / logs'
@@ -65,7 +87,7 @@ $checks = @{
 }
 
 # ---------- 停止 ----------
-if ($Down) {
+if ($Stop) {
     Say '停止前端与后端…'
     Stop-ByPidFile (Join-Path $devDir 'web.pid')
     Stop-ByPidFile (Join-Path $devDir 'backend.pid')
@@ -87,28 +109,42 @@ foreach ($cmd in 'docker', 'go', 'node') {
 }
 foreach ($kv in $checks.GetEnumerator()) {
     if (Http-Up $kv.Key) {
-        Say "$($kv.Value) 已在运行。先运行 'pwsh scripts/dev.ps1 -Down'，或手动停止占用进程"
+        Say "$($kv.Value) 已在运行。先运行 'pwsh scripts/dev.ps1 -Stop'，或手动停止占用进程"
         exit 1
     }
 }
 
+if (-not (Test-Path $devEnvFile)) {
+    $example = Join-Path $root '.env.dev.example'
+    if (Test-Path $example) {
+        Copy-Item $example $devEnvFile
+        Say '已从 .env.dev.example 生成 .env.dev'
+    }
+}
+if (-not (Test-Path $devEnvFile)) {
+    Say '缺少 .env.dev，请先复制 .env.dev.example 为 .env.dev'
+    exit 1
+}
+Load-EnvFile $devEnvFile
+
 Say '启动 PostgreSQL 容器…'
-Push-Location $root; docker compose up -d; Pop-Location
+Push-Location $root; docker compose --env-file $devEnvFile up -d; Pop-Location
 if (-not (Wait-DbHealthy)) { exit 1 }
 
-# 后端环境变量（与 docs/project-status.md 第 3 节一致；仅本地开发用）
-$env:PORT = '8080'
-$env:SITE_BASE_URL = 'http://localhost:5173'
-$env:STORE_DRIVER = 'postgres'
-$env:DATABASE_URL = 'postgres://ruanji:ruanji_dev_password@localhost:5432/ruanji?sslmode=disable'
-$env:PAYMENT_PROVIDER = 'mock'
-$env:MAIL_PROVIDER = 'console'
-$env:ADMIN_PASSWORD = 'devpassword'
-$env:ADMIN_TOTP_SECRET = 'JBSWY3DPEHPK3PXP'
-$env:ADMIN_JWT_SECRET = 'dev-jwt-secret'
+# 后端环境变量由 .env.dev 注入，包含 APP_ENV 与数据库连接
 
-Say '启动 Go 后端（go run .）…'
-$backend = Start-Process -FilePath 'go' -ArgumentList 'run', '.' -WorkingDirectory $root `
+Say '构建 Go 后端（go build -o .dev/backend.exe .）…'
+Push-Location $root
+& go build -o $backendBinary .
+$buildExit = $LASTEXITCODE
+Pop-Location
+if ($buildExit -ne 0) {
+    Say 'Go 后端构建失败，请查看上方错误'
+    exit 1
+}
+
+Say '启动 Go 后端（.dev/backend.exe）…'
+$backend = Start-Process -FilePath $backendBinary -WorkingDirectory $root `
     -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $devDir 'backend.log') `
     -RedirectStandardError (Join-Path $devDir 'backend.err.log')
@@ -134,6 +170,11 @@ Say ''
 Say '全部就绪：'
 Say '  商店前台   http://localhost:5173/'
 Say '  管理后台   http://localhost:5173/admin/login'
-Say "  管理登录   密码 devpassword + 动态码（go run ./scripts/totcp $env:ADMIN_TOTP_SECRET）"
+if ($env:ADMIN_TOTP_ENABLED -eq 'true') {
+    Say "  管理登录   密码 devpassword + 动态码（go run ./scripts/totcp $env:ADMIN_TOTP_SECRET）"
+}
+else {
+    Say '  管理登录   密码 devpassword'
+}
 Say '  日志       .dev/backend.log、.dev/web.log'
-Say '  停止       pwsh scripts/dev.ps1 -Down'
+Say '  停止       pwsh scripts/dev.ps1 -Stop'

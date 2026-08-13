@@ -1,4 +1,4 @@
-# 项目进度文档：软集（software-seller-web）
+# 项目进度文档：软糖铺（soft-candy）
 
 > 更新日期：2026-08-11
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
@@ -35,7 +35,7 @@
 ### 2.1 设计阶段
 
 - 前端设计文档与 3 张 UI 草图（`docs/design/`），经确认后定稿
-- 设计决策：商店名「软集」、首页即产品列表、纯文字 Hero、Apple 蓝 `#0071E3`、系统字体栈、胶囊按钮、24px 大圆角、白/`#F5F5F7` 交替分区
+- 设计决策：商店名「软糖铺」、首页即产品列表、纯文字 Hero、Apple 蓝 `#0071E3`、系统字体栈、胶囊按钮、24px 大圆角、白/`#F5F5F7` 交替分区
 
 ### 2.2 商店前台（`web/`，Vue3 + Vite + Vue Router，纯 CSS 变量无 UI 框架）
 
@@ -61,7 +61,8 @@
 
 ### 2.4 管理后台（共识第 6 节）
 
-**认证**：单管理员 + 密码 + TOTP（RFC 6238）换 2 小时 HS256 JWT，`internal/auth` 纯标准库实现，含 RFC 标准向量单元测试；未配置凭据时启动日志一次性生成打印。
+**认证**：单管理员 + 密码 + 可选 TOTP（RFC 6238，`ADMIN_TOTP_ENABLED=false` 可关闭）换 2 小时 HS256 JWT，
+`internal/auth` 纯标准库实现，含 RFC 标准向量单元测试；未配置凭据时启动日志一次性生成打印。
 
 **后端端点**（`/api/v1/admin`，契约见 `docs/api.md` 第 7 节）：
 
@@ -92,34 +93,37 @@
 
 ```bash
 pwsh scripts/dev.ps1         # 启动：PostgreSQL(Docker) + Go 后端(:8080) + 前端(:5173)
-pwsh scripts/dev.ps1 -Down   # 停止全部（数据卷保留，下次启动数据仍在）
+pwsh scripts/dev.ps1 -Stop   # 停止全部（数据卷保留，下次启动数据仍在）
 ```
 
 脚本自动完成：环境检查（docker/go/node、端口占用预检）→ 拉起容器并等 healthy →
-注入环境变量启动 `go run .` → 首次自动 `npm install` → 启动 vite → HTTP 探测就绪。
-日志在 `.dev/`（backend.log / web.log），进程 PID 记录在同目录供 `-Down` 清除。
+先 `go build -o .dev/backend.exe .` 再启动该二进制 → 首次自动 `npm install` → 启动 vite → HTTP 探测就绪。
+日志在 `.dev/`（backend.log / web.log），进程 PID 记录在同目录供 `-Stop` 清除。
 
 手动启动（等价操作）：
 
-```bash
-docker compose up -d                          # PostgreSQL :5432
-cd web && npm install && npm run dev          # 前端 :5173（/api 代理到 :8080）
+```powershell
+# 首次按需生成环境文件
+Copy-Item .env.dev.example .env.dev
+Copy-Item .env.release.example .env.release
 
-# 后端（PowerShell 设置环境变量后）
-$env:STORE_DRIVER='postgres'
-$env:DATABASE_URL='postgres://ruanji:ruanji_dev_password@localhost:5432/ruanji?sslmode=disable'
-$env:SITE_BASE_URL='http://localhost:5173'
-$env:PAYMENT_PROVIDER='mock'                  # 真实接入时改 hupijiao
-$env:MAIL_PROVIDER='console'                  # 真实接入时改 smtp
-$env:ADMIN_PASSWORD='devpassword'             # 生产必须固化
-$env:ADMIN_TOTP_SECRET='JBSWY3DPEHPK3PXP'     # 生产必须固化
-$env:ADMIN_JWT_SECRET='dev-jwt-secret'        # 生产必须固化
-go run .                                      # :8080
+# dev：自动加载 .env.dev
+docker compose --env-file .env.dev up -d      # PostgreSQL :5432
+cd web; npm install; npm run dev              # 前端 :5173（/api 代理到 :8080）
+$env:APP_ENV='dev'
+go build -o .dev/backend.exe .
+./.dev/backend.exe                            # :8080
+
+# release：先填写 .env.release，再自动加载
+# 如用 Docker PostgreSQL：docker compose --env-file .env.release up -d
+$env:APP_ENV='release'
+go build -o .dev/backend.exe .
+./.dev/backend.exe
 ```
 
-管理后台登录：`/admin/login`，密码 `devpassword` + TOTP 动态码
-（绑定器录入 `otpauth://totp/软集:admin?secret=JBSWY3DPEHPK3PXP&issuer=软集&digits=6&period=30`，
-或 `go run ./scripts/totcp JBSWY3DPEHPK3PXP`）。
+管理后台登录：`/admin/login`，密码 `devpassword`；TOTP 按 `ADMIN_TOTP_ENABLED` 决定，release 默认开启
+（绑定器录入 `otpauth://totp/软糖铺:admin?secret=JBSWY3DPEHPK3PXP&issuer=软糖铺&digits=6&period=30`，
+或 `go run ./scripts/totcp JBSWY3DPEHPK3PXP`；`ADMIN_TOTP_ENABLED=false` 时仅密码登录）。
 
 ## 4. 规划中工作（未完成）
 
@@ -169,7 +173,7 @@ go run .                                      # :8080
 ## 5. 仓库结构
 
 ```
-software-seller-web/
+soft-candy/
 ├── main.go                  # 入口：go:embed 前端产物与 schema，优雅关停
 ├── docker-compose.yml       # 本地 PostgreSQL
 ├── sql/schema.sql           # 建表脚本（启动自动迁移，幂等）

@@ -1,19 +1,34 @@
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { login, setToken } from '../../api/admin'
+import { getAuthConfig, login, setToken } from '../../api/admin'
 
 const router = useRouter()
 const password = ref('')
 const code = ref('')
+const totpEnabled = ref(true)
 const loading = ref(false)
 const error = ref('')
+
+async function loadAuthConfig() {
+  try {
+    const config = await getAuthConfig()
+    totpEnabled.value = config.totpEnabled !== false
+  } catch {
+    // 默认按启用处理，避免后端要求动态码时前端误判
+  }
+}
+
+onMounted(loadAuthConfig)
 
 async function submit() {
   error.value = ''
   loading.value = true
   try {
-    const data = await login({ password: password.value, code: code.value.trim() })
+    const data = await login({
+      password: password.value,
+      code: totpEnabled.value ? code.value.trim() : ''
+    })
     setToken(data.token)
     router.push('/admin')
   } catch (e) {
@@ -27,13 +42,13 @@ async function submit() {
 <template>
   <div class="login-screen">
     <form class="login-card" @submit.prevent="submit">
-      <p class="login-eyebrow">软集</p>
+      <p class="login-eyebrow">软糖铺</p>
       <h1>管理后台</h1>
       <label>
         <span>密码</span>
         <input v-model="password" type="password" autocomplete="current-password" required />
       </label>
-      <label>
+      <label v-if="totpEnabled">
         <span>动态码（TOTP）</span>
         <input v-model="code" inputmode="numeric" maxlength="6" placeholder="6 位数字" required />
       </label>

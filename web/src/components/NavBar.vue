@@ -17,7 +17,7 @@ const closeMenu = () => {
 <template>
   <header class="nav">
     <div class="nav-inner container">
-      <RouterLink to="/" class="brand" @click="closeMenu">软集</RouterLink>
+      <RouterLink to="/" class="brand" @click="closeMenu">软糖铺</RouterLink>
 
       <nav class="links">
         <RouterLink v-for="link in links" :key="link.to" :to="link.to">{{ link.label }}</RouterLink>

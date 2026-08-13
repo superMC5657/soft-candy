@@ -1,21 +1,25 @@
 # 本地开发数据库（生产为系统服务 PostgreSQL，见共识第 5 节部署拓扑）
+# 启动时通过 --env-file 传入 .env.dev / .env.release，使用其中的 POSTGRES_* 变量
+# Stack 名称：Soft-Candy（Compose 项目名只允许小写，Docker 中显示为 soft-candy）
+name: soft-candy
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: ruanji-postgres
+    container_name: postgres
     environment:
-      POSTGRES_DB: ruanji
-      POSTGRES_USER: ruanji
-      POSTGRES_PASSWORD: ruanji_dev_password
+      POSTGRES_DB: ${POSTGRES_DB:-softcandy}
+      POSTGRES_USER: ${POSTGRES_USER:-softcandy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-softcandy_dev_password}
     ports:
       - "5432:5432"
     volumes:
-      - ruanji-pgdata:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ruanji -d ruanji"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 3s
       timeout: 3s
       retries: 20
 
 volumes:
-  ruanji-pgdata:
+  postgres_data: {}
+  redis_data: {}

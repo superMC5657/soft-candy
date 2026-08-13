@@ -14,12 +14,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"software-seller-web/internal/api"
-	"software-seller-web/internal/auth"
-	"software-seller-web/internal/config"
-	"software-seller-web/internal/mail"
-	"software-seller-web/internal/pay"
-	"software-seller-web/internal/store"
+	"soft-candy/internal/api"
+	"soft-candy/internal/auth"
+	"soft-candy/internal/config"
+	"soft-candy/internal/mail"
+	"soft-candy/internal/pay"
+	"soft-candy/internal/store"
 )
 
 //go:embed sql/schema.sql
@@ -130,16 +130,19 @@ func initAuthenticator(cfg *config.Config) *auth.Authenticator {
 		log.Printf("[admin] 未配置 ADMIN_PASSWORD，生成一次性密码: %s（生产必须用环境变量设置）", password)
 	}
 	totpSecret := cfg.AdminTOTPSecret
-	if totpSecret == "" {
+	if cfg.AdminTOTPEnabled && totpSecret == "" {
 		totpSecret = auth.RandomTOTPSecret()
-		log.Printf("[admin] 未配置 ADMIN_TOTP_SECRET，生成 TOTP 密钥，请用绑定器 App 添加: %s", auth.OTPAuthURI("软集", "admin", totpSecret))
+		log.Printf("[admin] 未配置 ADMIN_TOTP_SECRET，生成 TOTP 密钥，请用绑定器 App 添加: %s", auth.OTPAuthURI("软糖铺", "admin", totpSecret))
+	}
+	if !cfg.AdminTOTPEnabled {
+		log.Println("[admin] ADMIN_TOTP_ENABLED=false，管理后台登录不要求动态码")
 	}
 	jwtSecret := []byte(cfg.AdminJWTSecret)
 	if cfg.AdminJWTSecret == "" {
 		jwtSecret = auth.RandomBytes(32)
 		log.Println("[admin] 未配置 ADMIN_JWT_SECRET，本次会话用随机密钥（重启后登录失效）")
 	}
-	return auth.NewAuthenticator(password, totpSecret, jwtSecret, cfg.AdminTokenTTL)
+	return auth.NewAuthenticator(password, totpSecret, cfg.AdminTOTPEnabled, jwtSecret, cfg.AdminTokenTTL)
 }
 
 // mountSPA 用 go:embed 的前端产物服务静态资源，非 /api 路径回退 index.html（Vue Router history 模式）

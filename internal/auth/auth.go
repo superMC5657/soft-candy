@@ -1,5 +1,5 @@
 // Package auth 实现管理后台的认证三件套（共识第 6 节）：
-// 密码 + TOTP 二次验证 + JWT 短令牌。全部基于标准库，无第三方依赖。
+// 密码 + 可选 TOTP 二次验证 + JWT 短令牌。全部基于标准库，无第三方依赖。
 package auth
 
 import (
@@ -155,24 +155,31 @@ func splitToken(token string) (head, payload, sig string, ok bool) {
 
 // ---------- Authenticator ----------
 
-// Authenticator 是单管理员认证器（共识：单管理员 + 密码 + TOTP + JWT 短令牌）。
+// Authenticator 是单管理员认证器（共识：单管理员 + 密码 + 可选 TOTP + JWT 短令牌）。
 type Authenticator struct {
-	password   string
-	totpSecret string
-	jwtSecret  []byte
-	tokenTTL   time.Duration
+	password    string
+	totpEnabled bool
+	totpSecret  string
+	jwtSecret   []byte
+	tokenTTL    time.Duration
 }
 
-func NewAuthenticator(password, totpSecret string, jwtSecret []byte, tokenTTL time.Duration) *Authenticator {
-	return &Authenticator{password: password, totpSecret: totpSecret, jwtSecret: jwtSecret, tokenTTL: tokenTTL}
+func NewAuthenticator(password, totpSecret string, totpEnabled bool, jwtSecret []byte, tokenTTL time.Duration) *Authenticator {
+	return &Authenticator{
+		password:    password,
+		totpEnabled: totpEnabled,
+		totpSecret:  totpSecret,
+		jwtSecret:   jwtSecret,
+		tokenTTL:    tokenTTL,
+	}
 }
 
-// Login 校验密码与 TOTP 动态码，通过后签发短令牌。
+// Login 校验密码与（启用时的）TOTP 动态码，通过后签发短令牌。
 func (a *Authenticator) Login(password, code string) (string, bool) {
 	if subtle.ConstantTimeCompare([]byte(a.password), []byte(password)) != 1 {
 		return "", false
 	}
-	if !VerifyTOTP(a.totpSecret, code) {
+	if a.totpEnabled && !VerifyTOTP(a.totpSecret, code) {
 		return "", false
 	}
 	token, err := SignJWT(a.jwtSecret, "admin", a.tokenTTL)
@@ -182,12 +189,20 @@ func (a *Authenticator) Login(password, code string) (string, bool) {
 	return token, true
 }
 
+// TOTPEnabled 返回管理后台登录是否要求动态码。
+func (a *Authenticator) TOTPEnabled() bool {
+	return a.totpEnabled
+}
+
 func (a *Authenticator) VerifyToken(token string) bool {
 	return VerifyJWT(a.jwtSecret, token)
 }
 
 // OTPAuthURI 返回 TOTP 绑定地址（用绑定器 App 扫码或手动录入）。
 func (a *Authenticator) OTPAuthURI(issuer string) string {
+	if !a.totpEnabled {
+		return ""
+	}
 	return OTPAuthURI(issuer, "admin", a.totpSecret)
 }
 

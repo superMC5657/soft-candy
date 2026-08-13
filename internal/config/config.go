@@ -2,10 +2,11 @@ package config
 
 import (
 	"os"
+	"strings"
 	"time"
 )
 
-// Config 全部来自环境变量，部署时由 systemd 注入（共识第 5 节单机部署）
+// Config 全部来自环境变量，部署时由 systemd 注入，或按 APP_ENV 加载 .env.*（共识第 5 节单机部署）
 type Config struct {
 	Port        string
 	SiteBaseURL string // 支付回跳与回调拼接用，生产为 https://已备案域名
@@ -27,14 +28,17 @@ type Config struct {
 	SMTPPass     string
 	SMTPFrom     string
 
-	// 管理后台（共识第 6 节：单管理员 + 密码 + TOTP + JWT 短令牌）
-	AdminPassword   string
-	AdminTOTPSecret string // Base32
-	AdminJWTSecret  string
-	AdminTokenTTL   time.Duration
+	// 管理后台（共识第 6 节：单管理员 + 密码 + 可选 TOTP + JWT 短令牌）
+	AdminPassword    string
+	AdminTOTPEnabled bool
+	AdminTOTPSecret  string // Base32
+	AdminJWTSecret   string
+	AdminTokenTTL    time.Duration
 }
 
 func Load() *Config {
+	loadEnvFiles()
+
 	return &Config{
 		Port:        env("PORT", "8080"),
 		SiteBaseURL: env("SITE_BASE_URL", "http://localhost:8080"),
@@ -56,10 +60,11 @@ func Load() *Config {
 		SMTPPass:     os.Getenv("SMTP_PASS"),
 		SMTPFrom:     env("SMTP_FROM", os.Getenv("SMTP_USER")),
 
-		AdminPassword:   os.Getenv("ADMIN_PASSWORD"),
-		AdminTOTPSecret: os.Getenv("ADMIN_TOTP_SECRET"),
-		AdminJWTSecret:  os.Getenv("ADMIN_JWT_SECRET"),
-		AdminTokenTTL:   2 * time.Hour,
+		AdminPassword:    os.Getenv("ADMIN_PASSWORD"),
+		AdminTOTPEnabled: envBool("ADMIN_TOTP_ENABLED", true),
+		AdminTOTPSecret:  os.Getenv("ADMIN_TOTP_SECRET"),
+		AdminJWTSecret:   os.Getenv("ADMIN_JWT_SECRET"),
+		AdminTokenTTL:    2 * time.Hour,
 	}
 }
 
@@ -68,4 +73,15 @@ func env(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func envBool(key string, def bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
 }

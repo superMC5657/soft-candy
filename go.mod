@@ -1,4 +1,4 @@
-module software-seller-web
+module soft-candy
 
 go 1.26.1
 

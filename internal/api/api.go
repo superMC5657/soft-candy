@@ -13,12 +13,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"software-seller-web/internal/auth"
-	"software-seller-web/internal/cdk"
-	"software-seller-web/internal/config"
-	"software-seller-web/internal/mail"
-	"software-seller-web/internal/pay"
-	"software-seller-web/internal/store"
+	"soft-candy/internal/auth"
+	"soft-candy/internal/cdk"
+	"soft-candy/internal/config"
+	"soft-candy/internal/mail"
+	"soft-candy/internal/pay"
+	"soft-candy/internal/store"
 )
 
 var emailRe = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
@@ -238,7 +238,7 @@ func (s *Server) settle(c *gin.Context, orderNo string) (*store.Order, error) {
 	order.CDK = code
 
 	// 邮件送达：失败仅记录日志，页面展示为主送达通道
-	subject := fmt.Sprintf("【软集】%s 激活码", order.AppName)
+	subject := fmt.Sprintf("【软糖铺】%s 激活码", order.AppName)
 	body := fmt.Sprintf("感谢购买 %s！\n\n你的激活码：%s\n订单号：%s\n\n每个激活码可激活 2 台设备。\n如遗失激活码，可凭本邮箱与订单号联系支持找回。\n激活后不支持退款。",
 		order.AppName, code, order.OrderNo)
 	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
@@ -257,7 +257,7 @@ func (s *Server) serverError(c *gin.Context, err error) {
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "INTERNAL", "message": "服务器内部错误，请稍后重试"})
 }
 
-// genOrderNo 生成 ≥18 位订单号：RJ + 毫秒时间戳 + 6 位随机数
+// genOrderNo 生成 ≥18 位订单号：SC + 毫秒时间戳 + 6 位随机数
 func genOrderNo() string {
 	buf := make([]byte, 4)
 	_, _ = rand.Read(buf)
@@ -265,7 +265,7 @@ func genOrderNo() string {
 	for _, b := range buf {
 		r = r<<8 | int64(b)
 	}
-	return "RJ" + strconv.FormatInt(time.Now().UnixMilli(), 10) + fmt.Sprintf("%06d", r%1000000)
+	return "SC" + strconv.FormatInt(time.Now().UnixMilli(), 10) + fmt.Sprintf("%06d", r%1000000)
 }
 
 // ipLimiter 是简易内存 IP 限流：滑动窗口内最多 max 次下单。

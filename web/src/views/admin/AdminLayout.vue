@@ -14,7 +14,7 @@ function logout() {
   <div class="admin-shell">
     <aside class="admin-side">
       <div class="admin-brand">
-        <span class="admin-brand-name">软集</span>
+        <span class="admin-brand-name">软糖铺</span>
         <span class="admin-brand-sub">管理后台</span>
       </div>
       <nav class="admin-nav">

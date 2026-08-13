@@ -6,3 +6,8 @@
 
 # 一键脚本运行时产物（日志与 PID）
 .dev/
+
+
+# 危险
+.env.dev
+.env.release

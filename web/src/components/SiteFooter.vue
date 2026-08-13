@@ -10,7 +10,7 @@ import { SUPPORT_EMAIL, ICP_NO } from '../config'
         <span>激活后不支持退款</span>
         <span>暂不提供发票</span>
       </p>
-      <p class="meta">© 2026 软集 · {{ ICP_NO }}</p>
+      <p class="meta">© 2026 软糖铺 · {{ ICP_NO }}</p>
     </div>
   </footer>
 </template>

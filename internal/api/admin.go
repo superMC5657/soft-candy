@@ -10,18 +10,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"software-seller-web/internal/cdk"
-	"software-seller-web/internal/pay"
-	"software-seller-web/internal/store"
+	"soft-candy/internal/cdk"
+	"soft-candy/internal/pay"
+	"soft-candy/internal/store"
 )
 
 // 管理后台 API（共识第 6 节：上架、发卡、订单、退款、版本发布）。
-// 认证：单管理员 + 密码 + TOTP 登录，换 JWT 短令牌，后续请求 Bearer 携带。
+// 认证：单管理员 + 密码 + 可选 TOTP 登录，换 JWT 短令牌，后续请求 Bearer 携带。
 
 // RegisterAdmin 挂载 /api/v1/admin 路由。login 公开，其余经 authMiddleware。
 func (s *Server) RegisterAdmin(r *gin.Engine) {
 	admin := r.Group("/api/v1/admin")
 	{
+		admin.GET("/auth-config", s.adminAuthConfig)
 		admin.POST("/login", s.adminLogin)
 
 		authed := admin.Group("", s.adminAuth)
@@ -38,6 +39,10 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			authed.POST("/apps/:slug/versions", s.adminPublishVersion)
 		}
 	}
+}
+
+func (s *Server) adminAuthConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"totpEnabled": s.Auth != nil && s.Auth.TOTPEnabled()})
 }
 
 func (s *Server) adminAuth(c *gin.Context) {
@@ -70,7 +75,11 @@ func (s *Server) adminLogin(c *gin.Context) {
 	}
 	token, ok := s.Auth.Login(req.Password, req.Code)
 	if !ok {
-		s.apiError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", "密码或动态码不正确")
+		message := "密码不正确"
+		if s.Auth.TOTPEnabled() {
+			message = "密码或动态码不正确"
+		}
+		s.apiError(c, http.StatusUnauthorized, "INVALID_CREDENTIALS", message)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"token": token})
@@ -226,7 +235,7 @@ func (s *Server) adminReissueCDK(c *gin.Context) {
 		return
 	}
 
-	subject := "【软集】" + order.AppName + " 补发激活码"
+	subject := "【软糖铺】" + order.AppName + " 补发激活码"
 	body := "为你补发 " + order.AppName + " 的激活码（原激活码已作废）：\n\n激活码：" + code +
 		"\n订单号：" + order.OrderNo + "\n\n每个激活码可激活 2 台设备。"
 	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
@@ -269,7 +278,7 @@ func (s *Server) adminRefund(c *gin.Context) {
 		return
 	}
 
-	subject := "【软集】" + order.AppName + " 订单已退款"
+	subject := "【软糖铺】" + order.AppName + " 订单已退款"
 	body := "你的订单 " + orderNo + "（" + order.AppName + "）已完成退款，原激活码已作废。\n如有疑问请回复本邮件。"
 	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
 		log.Printf("[admin] 退款邮件发送失败 orderNo=%s: %v", orderNo, err)

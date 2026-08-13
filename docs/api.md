@@ -25,7 +25,7 @@
 成功 `201`：
 
 ```json
-{ "orderNo": "RJ20260811123456789", "payUrl": "https://api.hupijiao.com/..." }
+{ "orderNo": "SC20260811123456789", "payUrl": "https://api.hupijiao.com/..." }
 ```
 
 | 错误 | 状态码 | 场景 |
@@ -46,7 +46,7 @@
 
 ```json
 {
-  "orderNo": "RJ20260811123456789",
+  "orderNo": "SC20260811123456789",
   "status": "paid",
   "appSlug": "sujiya",
   "appName": "速记鸭",
@@ -140,6 +140,7 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
+| `APP_ENV` | — | 环境标识；启动时会按该值加载 `.env.<APP_ENV>`，如 `dev` / `release` |
 | `PORT` | `8080` | 监听端口 |
 | `SITE_BASE_URL` | `http://localhost:8080` | 回跳/回调拼接基址；前端 dev 联调时设为 `http://localhost:5173` |
 | `STORE_DRIVER` | `memory` | `postgres` 生产 / `memory` 本地联调（重启丢数据） |
@@ -148,23 +149,34 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 | `MAIL_PROVIDER` | `console` | `smtp` 需配 `SMTP_USER`、`SMTP_PASS`（QQ 邮箱授权码） |
 | `ADMIN_PASSWORD` | 启动时生成并打印 | 单管理员密码，生产必须固化 |
 | `ADMIN_TOTP_SECRET` | 启动时生成并打印 otpauth 地址 | TOTP 密钥（Base32），用绑定器 App 录入 |
+| `ADMIN_TOTP_ENABLED` | `true` | 设为 `false` 时管理后台登录只校验密码，不要求动态码 |
 | `ADMIN_JWT_SECRET` | 启动时随机 | 管理端令牌签名密钥，未设置则重启后登录失效 |
 | `HUPIJIAO_REFUND_URL` | `https://api.xunhupay.com/payment/refund.html` | 退款接口地址（需实测确认） |
 
-本地开发数据库（Docker）：`docker compose up -d` 启动 PostgreSQL 16（账号 `ruanji`，
-见 `docker-compose.yml`），配合 `STORE_DRIVER=postgres`、
-`DATABASE_URL=postgres://ruanji:ruanji_dev_password@localhost:5432/ruanji?sslmode=disable`。
+启动时会先加载项目根目录的 `.env`，再按 `APP_ENV` 加载 `.env.dev` / `.env.release`；
+已存在的系统环境变量优先，不会被 `.env` 覆盖。
+本地 Docker Compose 也通过 `--env-file` 读取同一份环境文件：
+dev 使用 `docker compose --env-file .env.dev up -d`，release 使用 `.env.release`。
 
-本地联调启动顺序：`go run .`（:8080）→ `cd web && npm run dev`（:5173，已配 /api 代理）。
+本地开发数据库（Docker）：`docker compose --env-file .env.dev up -d` 启动 PostgreSQL 16（账号 `softcandy`，
+见 `docker-compose.yml`），配合 `STORE_DRIVER=postgres`、
+`DATABASE_URL=postgres://softcandy:softcandy_dev_password@localhost:5432/softcandy?sslmode=disable`。
+
+本地联调启动顺序：`$env:APP_ENV='dev'`，先 `go build -o .dev/backend.exe .` 再运行 `.\.dev\backend.exe`（:8080）→
+`cd web && npm run dev`（:5173，已配 /api 代理）。
+release 手动启动同理：先填写 `.env.release`，再 `$env:APP_ENV='release'` 构建并运行后端。
 
 > 虎皮椒实现按公开接口文档编写（`internal/pay/hupijiao.go`），首次接入真实商户号时
 > 必须用小额订单实测校验下单参数、回调验签与退款接口。
 
 ## 7. 管理后台 API（共识第 6 节）
 
-认证：单管理员，`POST /api/v1/admin/login` 提交 `{ "password", "code" }`（code 为 6 位 TOTP 动态码），
+认证：单管理员，`POST /api/v1/admin/login` 提交 `{ "password", "code" }`
+（`code` 为 6 位 TOTP 动态码，仅在 `ADMIN_TOTP_ENABLED=true` 时必填），
 成功返回 `{ "token" }`（HS256 JWT，2 小时有效）；其余管理端点需 `Authorization: Bearer {token}`，
 校验失败返回 `401 UNAUTHORIZED`。前端令牌存 localStorage，401 自动踢回登录页。
+登录页通过 `GET /api/v1/admin/auth-config` 获取 `{ "totpEnabled": true }`，
+按该开关决定是否展示动态码输入。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

@@ -1,5 +1,5 @@
 // 管理后台 API 封装：localStorage 存 JWT，401 自动踢回登录页
-const TOKEN_KEY = 'ruanji_admin_token'
+const TOKEN_KEY = 'softcandy_admin_token'
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY)
@@ -38,6 +38,10 @@ async function request(method, url, body, withAuth = true) {
 
 export function login({ password, code }) {
   return request('POST', '/api/v1/admin/login', { password, code }, false)
+}
+
+export function getAuthConfig() {
+  return request('GET', '/api/v1/admin/auth-config', undefined, false)
 }
 
 // 产品

@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"software-seller-web/internal/auth"
+	"soft-candy/internal/auth"
 )
 
 func main() {

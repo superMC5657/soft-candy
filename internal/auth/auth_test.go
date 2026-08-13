@@ -70,3 +70,38 @@ func TestJWTRoundTrip(t *testing.T) {
 		t.Fatal("篡改令牌不应通过校验")
 	}
 }
+
+func TestAuthenticatorTOTPDisabled(t *testing.T) {
+	password := "admin-password"
+	a := NewAuthenticator(password, "", false, []byte("jwt-secret"), time.Hour)
+
+	token, ok := a.Login(password, "")
+	if !ok || token == "" {
+		t.Fatal("关闭 TOTP 后仅凭密码应能登录")
+	}
+	if a.TOTPEnabled() {
+		t.Fatal("关闭 TOTP 后 TOTPEnabled 应为 false")
+	}
+	if a.OTPAuthURI("软糖铺") != "" {
+		t.Fatal("关闭 TOTP 后不应返回绑定地址")
+	}
+}
+
+func TestAuthenticatorTOTPEnabled(t *testing.T) {
+	password := "admin-password"
+	secret := RandomTOTPSecret()
+	a := NewAuthenticator(password, secret, true, []byte("jwt-secret"), time.Hour)
+
+	if _, ok := a.Login(password, ""); ok {
+		t.Fatal("开启 TOTP 后缺少动态码不应登录")
+	}
+
+	code, err := TOTPCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, ok := a.Login(password, code)
+	if !ok || token == "" {
+		t.Fatal("密码与动态码正确时应该能登录")
+	}
+}
