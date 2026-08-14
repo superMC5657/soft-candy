@@ -155,6 +155,8 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 
 启动时会先加载项目根目录的 `.env`，再按 `APP_ENV` 加载 `.env.dev` / `.env.release`；
 已存在的系统环境变量优先，不会被 `.env` 覆盖。
+`.env.example` 是 release 模板，复制为 `.env.release` 后填写；`.env.dev` 不入库，
+本地开发值见 `docs/project-status.md` 的“手动启动”段落。
 本地 Docker Compose 也通过 `--env-file` 读取同一份环境文件：
 dev 使用 `docker compose --env-file .env.dev up -d`，release 使用 `.env.release`。
 
@@ -164,7 +166,7 @@ dev 使用 `docker compose --env-file .env.dev up -d`，release 使用 `.env.rel
 
 本地联调启动顺序：`$env:APP_ENV='dev'`，先 `go build -o .dev/backend.exe .` 再运行 `.\.dev\backend.exe`（:8080）→
 `cd web && npm run dev`（:5173，已配 /api 代理）。
-release 手动启动同理：先填写 `.env.release`，再 `$env:APP_ENV='release'` 构建并运行后端。
+release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写，再 `$env:APP_ENV='release'` 构建并运行后端。
 
 > 虎皮椒实现按公开接口文档编写（`internal/pay/hupijiao.go`），首次接入真实商户号时
 > 必须用小额订单实测校验下单参数、回调验签与退款接口。

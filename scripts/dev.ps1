@@ -115,14 +115,7 @@ foreach ($kv in $checks.GetEnumerator()) {
 }
 
 if (-not (Test-Path $devEnvFile)) {
-    $example = Join-Path $root '.env.dev.example'
-    if (Test-Path $example) {
-        Copy-Item $example $devEnvFile
-        Say '已从 .env.dev.example 生成 .env.dev'
-    }
-}
-if (-not (Test-Path $devEnvFile)) {
-    Say '缺少 .env.dev，请先复制 .env.dev.example 为 .env.dev'
+    Say '缺少 .env.dev，请先按 docs/project-status.md 创建本地开发环境文件'
     exit 1
 }
 Load-EnvFile $devEnvFile

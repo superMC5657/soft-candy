@@ -11,6 +11,7 @@
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
 | `docs/api.md` | API 契约（订单、支付、产品、管理后台、检查更新） |
+| `docs/授权后端-Go多应用多Key方案.md` | 激活系统架构（每应用独立 Ed25519 keypair，已确认；实现待启动） |
 | `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
 | `docker-compose.yml` | 本地开发 PostgreSQL |
 | `scripts/` | 开发辅助（`dev.ps1` 一键启停环境、TOTP 动态码打印、管理端 e2e 验证脚本） |
@@ -27,7 +28,7 @@
 | 版本分发 + 更新检查 API | 🟡 后端完成 | 版本 API + 后台发布表单就绪；OSS 直传上传未做 |
 | 邮件送达 CDK | 🟡 通道完成 | SMTP 抽象层就绪，当前为 console 打印，未接真实邮箱 |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
-| 客户端激活系统（共识第 3 节） | ❌ 未开始 | 商店侧 API、设备表、Ed25519 密钥均未实现 |
+| 客户端激活系统（共识第 3 节） | ❌ 未开始（方案已确认） | 采用每应用独立 Ed25519 keypair；API、设备表、密钥实现均未开始 |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -103,9 +104,26 @@ pwsh scripts/dev.ps1 -Stop   # 停止全部（数据卷保留，下次启动数�
 手动启动（等价操作）：
 
 ```powershell
-# 首次按需生成环境文件
-Copy-Item .env.dev.example .env.dev
-Copy-Item .env.release.example .env.release
+# 生产：复制模板并填写
+Copy-Item .env.example .env.release
+
+# 本地开发：无 .env.dev 时手工创建（.env.example 是 release 模板，不要直接用于 dev）
+@'
+APP_ENV=dev
+PORT=8080
+SITE_BASE_URL=http://localhost:5173
+STORE_DRIVER=postgres
+POSTGRES_DB=softcandy
+POSTGRES_USER=softcandy
+POSTGRES_PASSWORD=softcandy_dev_password
+DATABASE_URL=postgres://softcandy:softcandy_dev_password@localhost:5432/softcandy?sslmode=disable
+PAYMENT_PROVIDER=mock
+MAIL_PROVIDER=console
+ADMIN_PASSWORD=devpassword
+ADMIN_TOTP_ENABLED=false
+ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXP
+ADMIN_JWT_SECRET=dev-jwt-secret
+'@ | Set-Content .env.dev
 
 # dev：自动加载 .env.dev
 docker compose --env-file .env.dev up -d      # PostgreSQL :5432
@@ -131,12 +149,14 @@ go build -o .dev/backend.exe .
 
 | 事项 | 说明 |
 |---|---|
-| Ed25519 密钥对 | 全商店一对：私钥仅存服务器，公钥编译进各产品客户端 |
+| Ed25519 密钥对 | 每应用一对：私钥仅存服务器，公钥编译进对应产品客户端（方案见 `docs/授权后端-Go多应用多Key方案.md`） |
 | 激活 API | 提交 CDK + 机器码（machineid 硬件指纹哈希）→ 校验 → 绑定设备 → 签发 Ed25519 JWT |
 | 设备表 | `devices`（cdk_id、machine_id、bound_at），1 CDK ≤ 2 台设备 |
 | 续验与离线宽限 | 客户端本地存签名令牌，每 7~14 天联网续验，宽限期内离线可用 |
 | 管理端设备解绑 | 人工释放绑定名额（换机场景）；并入一键退款链（共识第 2 节） |
 | 客户端接入 | 各 wails 产品内实现激活窗口与授权校验模块 |
+
+实现以 `docs/授权后端-Go多应用多Key方案.md`（2026-08-14 确认采用）为基线。
 
 ### 4.2 第三方服务真实接入
 

@@ -1,7 +1,8 @@
 # 授权后端：Go + Gin 多应用多 Key 方案
 
 > 版本：v0.1（方案设计）
-> 状态：待评审，未实施
+> 状态：已确认，未实施（2026-08-14）
+> 本方案已确认为客户端激活系统的实现基线。
 > 日期：2026-08-12
 > 相关代码：`backend-mock/server.mjs`、`backend-mock/gen-codes.mjs`、`backend-mock/gen-keys.mjs`、
 > `src-tauri/src/license.rs`、`src-tauri/src/analytics.rs`、`src-tauri/tauri.conf.json`
