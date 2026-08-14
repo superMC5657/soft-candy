@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-11
+> 更新日期：2026-08-15
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -10,6 +10,7 @@
 |---|---|
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
+| `docs/tracking-design.md` | 应用埋点上报与解析设计（已实现最小接收版本；完整解析/落库未实现） |
 | `docs/api.md` | API 契约（订单、支付、产品、管理后台、检查更新） |
 | `docs/授权后端-Go多应用多Key方案.md` | 激活系统架构（每应用独立 Ed25519 keypair，已确认；实现待启动） |
 | `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
@@ -29,6 +30,7 @@
 | 邮件送达 CDK | 🟡 通道完成 | SMTP 抽象层就绪，当前为 console 打印，未接真实邮箱 |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数 |
+| 应用埋点接收接口（预留） | ✅ 基础版完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；解析/落库未做 |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -86,7 +88,14 @@
 - **单二进制部署**：`web/dist` 与 `sql/schema.sql` 经 `go:embed` 打包，启动自动迁移建表 + 首启种子数据
 - **Docker 开发数据库**：`docker-compose.yml` 拉起 PostgreSQL 16（数据卷持久化 + 健康检查）
 - **双存储实现**：`STORE_DRIVER=memory`（联调）/ `postgres`（生产），接口一致
-- **测试**：`internal/auth` 单测（TOTP 向量 + JWT 往返）；`scripts/e2e-admin.ps1` 管理端全链路验证（8 步全绿，已在 PG 上跑通）；`scripts/totcp` TOTP 动态码打印工具
+- **测试**：`internal/auth` 单测（TOTP 向量 + JWT 往返）；`internal/analytics` + `internal/api` 埋点测试；`scripts/e2e-admin.ps1` 管理端全链路验证（8 步全绿，已在 PG 上跑通）；`scripts/totcp` TOTP 动态码打印工具
+
+### 2.7 应用埋点接收接口（基础版）
+
+- `POST /api/v1/apps/:slug/analytics`：统一接收应用埋点，按 appSlug 分发到 `internal/analytics` 注册表
+- 组件接口 `analytics.Component`：后续新应用只需注册自定义解析组件，无需改路由
+- image-viewer 小组件：按现有会话统计负载解析，当前只打印日志，不落库
+- 契约与错误码见 `docs/api.md` 第 4.4 节
 
 ## 3. 当前本地运行方式
 
@@ -175,7 +184,13 @@ go build -o .dev/backend.exe .
 - 环境变量固化（管理员凭据、JWT 密钥、支付与 SMTP 凭据）
 - 单二进制构建流水线：`cd web && npm run build` → `go build`
 
-### 4.5 明确不做（MVP 后重估）
+### 4.5 应用埋点解析/落库（接口与 image-viewer 日志组件已完成）
+
+- 设计稿：`docs/tracking-design.md`
+- 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、image-viewer 日志打印组件
+- 未完成：canonical event 落库、`tracking_events` 表、Web/Wails SDK、外部平台导出、真实解析/看板
+
+### 4.6 明确不做（MVP 后重估）
 
 | 项目 | 重估条件 |
 |---|---|
@@ -195,6 +210,7 @@ soft-candy/
 ├── sql/schema.sql           # 建表脚本（启动自动迁移，幂等）
 ├── internal/
 │   ├── api/                 # HTTP 层：前台 + 管理后台 handlers、结算、限流
+│   ├── analytics/           # 埋点组件注册表 + image-viewer 日志解析组件
 │   ├── auth/                # TOTP + JWT（纯标准库）+ 单测
 │   ├── cdk/                 # CDK 生成
 │   ├── config/              # 环境变量配置

@@ -174,6 +174,49 @@ JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/features/iat/exp
 
 服务端会用应用公钥验签，并确认激活码有效且该设备仍绑定；通过后签发新令牌延长离线宽限期。
 
+## 4.4 应用埋点上报（预留）
+
+`POST /api/v1/apps/{slug}/analytics`
+
+客户端按各应用自己的协议上报埋点。路由只负责把请求按 `appSlug` 分发给
+`internal/analytics` 中注册的组件；当前内置 image-viewer 会话统计组件，
+暂时只解析并打印日志，不落库。
+
+image-viewer 当前负载：
+
+```json
+{
+  "deviceId": "b8bb5843-a257-4519-8860-2e4dfe0801fe",
+  "licenseStatus": "pro",
+  "version": "0.3.3",
+  "os": "Windows 11 Pro (build 26100)",
+  "arch": "x86_64",
+  "sessionStart": 1750000000,
+  "sessionEnd": 1750003600,
+  "imagesViewed": 128,
+  "uniqueImages": 42,
+  "formats": { "jpg": 90, "png": 30, "gif": 5, "cr2": 3 },
+  "foldersViewed": 2,
+  "cacheLevel": 2
+}
+```
+
+成功 `200`：
+
+```json
+{ "ok": true }
+```
+
+| 错误 | 状态码 | 场景 |
+|---|---|---|
+| `APP_NOT_FOUND` | 404 | slug 不存在或已下架 |
+| `INVALID_ANALYTICS` | 400 | 请求体不是 JSON 对象或读取失败 |
+| `PAYLOAD_TOO_LARGE` | 413 | 单次埋点超过 1MB |
+| `ANALYTICS_PROCESSING_FAILED` | 502 | 已注册的解析组件处理失败 |
+
+新增应用时，不需要改路由：实现 `internal/analytics.Component` 并在 `main.go`
+调用 `server.Analytics.Register("app-slug", component)` 即可；未注册的应用会走默认日志组件。
+
 ## 5. 模拟回调端点（仅 mock 渠道）
 
 `POST /api/v1/mock/pay/{orderNo}` —— 模拟收银台"支付成功"，执行与真实回调相同的结算流程

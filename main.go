@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"soft-candy/internal/analytics"
 	"soft-candy/internal/api"
 	"soft-candy/internal/auth"
 	"soft-candy/internal/config"
@@ -52,6 +53,7 @@ func main() {
 	}
 
 	server := api.NewServer(cfg, st, payProvider, mailSender)
+	server.Analytics.Register("image-viewer", analytics.NewImageViewer())
 	server.Auth = initAuthenticator(cfg)
 
 	r := gin.Default()

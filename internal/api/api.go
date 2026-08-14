@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"soft-candy/internal/analytics"
 	"soft-candy/internal/auth"
 	"soft-candy/internal/cdk"
 	"soft-candy/internal/config"
@@ -29,6 +32,7 @@ type Server struct {
 	Pay       pay.Provider
 	Mail      mail.Sender
 	Auth      *auth.Authenticator // 管理后台认证器（nil 时管理端不可用）
+	Analytics *analytics.Registry // 埋点组件注册表（nil 时默认为日志组件）
 	ipLimiter *ipLimiter
 }
 
@@ -38,6 +42,7 @@ func NewServer(cfg *config.Config, st store.Store, provider pay.Provider, sender
 		Store:     st,
 		Pay:       provider,
 		Mail:      sender,
+		Analytics: analytics.NewRegistry(nil),
 		ipLimiter: NewIPLimiter(10*time.Minute, 10),
 	}
 }
@@ -51,6 +56,7 @@ func (s *Server) Register(r *gin.Engine) {
 		v1.GET("/apps/:slug/latest", s.getLatestVersion) // 客户端检查更新（共识第 4 节）
 		v1.POST("/apps/:slug/activate", s.activateLicense)
 		v1.POST("/apps/:slug/verify", s.verifyLicense)
+		v1.POST("/apps/:slug/analytics", s.receiveAnalytics)
 		v1.POST("/orders", s.createOrder)
 		v1.GET("/orders/:orderNo", s.getOrder)
 		v1.POST("/pay/notify", s.payNotify)
@@ -82,6 +88,48 @@ func (s *Server) getApp(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, app)
+}
+
+// receiveAnalytics 接收应用会话/行为埋点，并按 appSlug 交给对应的解析组件处理。
+// 当前 image-viewer 组件只打印日志；后续应用可注册独立 Component。
+func (s *Server) receiveAnalytics(c *gin.Context) {
+	appSlug := c.Param("slug")
+	if _, err := s.Store.GetAppBySlug(c.Request.Context(), appSlug); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在或已下架")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, analytics.MaxBodyBytes+1))
+	if err != nil {
+		s.apiError(c, http.StatusBadRequest, "INVALID_ANALYTICS", "读取埋点数据失败")
+		return
+	}
+	if len(body) > analytics.MaxBodyBytes {
+		s.apiError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "埋点数据过大")
+		return
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+		s.apiError(c, http.StatusBadRequest, "INVALID_ANALYTICS", "埋点数据必须是 JSON 对象")
+		return
+	}
+
+	if s.Analytics == nil {
+		s.Analytics = analytics.NewRegistry(nil)
+	}
+	if err := s.Analytics.Handle(c.Request.Context(), analytics.Request{
+		AppSlug: appSlug,
+		Payload: body,
+	}); err != nil {
+		log.Printf("[analytics] app=%s 处理失败: %v", appSlug, err)
+		s.apiError(c, http.StatusBadGateway, "ANALYTICS_PROCESSING_FAILED", "埋点处理失败")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 type createOrderReq struct {

@@ -1,0 +1,64 @@
+// Package analytics 提供应用埋点接收的扩展点。
+//
+// 当前实现只负责把埋点请求按 appSlug 分发给对应组件并打印日志；
+// 后续接入真实解析、落库或第三方平台时，新增 Component 实现并注册即可。
+package analytics
+
+import (
+	"context"
+	"sync"
+)
+
+// MaxBodyBytes 是单个埋点请求的最大体积。
+const MaxBodyBytes = 1 << 20
+
+// Request 是传给埋点组件的数据。
+type Request struct {
+	AppSlug string
+	Payload []byte
+}
+
+// Component 是按应用扩展的埋点解析组件。
+type Component interface {
+	Name() string
+	Handle(ctx context.Context, req Request) error
+}
+
+// Registry 按 appSlug 分发埋点请求；未注册的应用使用默认 logger。
+type Registry struct {
+	mu       sync.RWMutex
+	byApp    map[string]Component
+	fallback Component
+}
+
+func NewRegistry(fallback Component) *Registry {
+	if fallback == nil {
+		fallback = NewLogger()
+	}
+	return &Registry{
+		byApp:    map[string]Component{},
+		fallback: fallback,
+	}
+}
+
+func (r *Registry) Register(appSlug string, c Component) {
+	if r == nil || c == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.byApp[appSlug] = c
+}
+
+func (r *Registry) Handle(ctx context.Context, req Request) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	c, ok := r.byApp[req.AppSlug]
+	r.mu.RUnlock()
+	if !ok {
+		c = r.fallback
+	}
+	return c.Handle(ctx, req)
+}
