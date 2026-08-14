@@ -60,3 +60,13 @@ export const refundOrder = (orderNo) => request('POST', `/api/v1/admin/orders/${
 // 版本
 export const listVersions = (slug) => request('GET', `/api/v1/admin/apps/${slug}/versions`)
 export const publishVersion = (slug, payload) => request('POST', `/api/v1/admin/apps/${slug}/versions`, payload)
+
+// Ed25519 授权
+export const listLicenseLevels = (slug) => request('GET', `/api/v1/admin/apps/${slug}/license-levels`)
+export const createLicenseLevel = (slug, payload) => request('POST', `/api/v1/admin/apps/${slug}/license-levels`, payload)
+export const generateLicenseLevel = (slug, payload) => request('POST', `/api/v1/admin/apps/${slug}/license-levels/generate`, payload)
+export const updateLicenseLevel = (id, payload) => request('PUT', `/api/v1/admin/license-levels/${id}`, payload)
+export const deleteLicenseLevel = (id) => request('DELETE', `/api/v1/admin/license-levels/${id}`)
+export const validateKeyPair = (payload) => request('POST', '/api/v1/admin/license-keypairs/validate', payload)
+export const listActivations = (slug, code) => request('GET', `/api/v1/admin/apps/${slug}/activations?code=${encodeURIComponent(code)}`)
+export const unbindActivation = (slug, id) => request('POST', `/api/v1/admin/apps/${slug}/activations/${id}/unbind`)

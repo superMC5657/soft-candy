@@ -1,0 +1,295 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"soft-candy/internal/license"
+	"soft-candy/internal/store"
+)
+
+var licenseLevelNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+type adminLicenseLevelReq struct {
+	Name        string   `json:"name"`
+	Label       string   `json:"label"`
+	Description string   `json:"description"`
+	PublicKey   string   `json:"publicKey"`
+	PrivateKey  string   `json:"privateKey"`
+	Features    []string `json:"features"`
+	Enabled     *bool    `json:"enabled"`
+}
+
+func (r *adminLicenseLevelReq) validate() (string, string) {
+	if !licenseLevelNameRe.MatchString(r.Name) {
+		return "INVALID_LEVEL_NAME", "等级标识仅支持小写字母、数字、连字符（1-32 位）"
+	}
+	if strings.TrimSpace(r.Label) == "" {
+		r.Label = r.Name
+	}
+	if len([]rune(r.Label)) > 80 {
+		return "INVALID_LEVEL_LABEL", "等级名称不能超过 80 个字符"
+	}
+	if len([]rune(r.Description)) > 500 {
+		return "INVALID_LEVEL_DESCRIPTION", "等级说明不能超过 500 个字符"
+	}
+	return "", ""
+}
+
+func (r *adminLicenseLevelReq) validateKeyPair() (string, string) {
+	if strings.TrimSpace(r.PublicKey) == "" || strings.TrimSpace(r.PrivateKey) == "" {
+		return "INVALID_KEYPAIR", "公钥和私钥都需要填写"
+	}
+	if err := license.ValidateKeyPair(r.PublicKey, r.PrivateKey); err != nil {
+		return "INVALID_KEYPAIR", err.Error()
+	}
+	return "", ""
+}
+
+func (r *adminLicenseLevelReq) toStoreLevel(appSlug string, enabled bool) *store.LicenseLevel {
+	features := r.Features
+	if features == nil {
+		features = []string{}
+	}
+	return &store.LicenseLevel{
+		AppSlug:     appSlug,
+		Name:        r.Name,
+		Label:       r.Label,
+		Description: r.Description,
+		PublicKey:   strings.TrimSpace(r.PublicKey),
+		PrivateKey:  strings.TrimSpace(r.PrivateKey),
+		Features:    features,
+		Enabled:     enabled,
+	}
+}
+
+func (s *Server) adminListLicenseLevels(c *gin.Context) {
+	levels, err := s.Store.ListLicenseLevels(c.Request.Context(), c.Param("slug"))
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, levels)
+}
+
+func (s *Server) adminCreateLicenseLevel(c *gin.Context) {
+	var req adminLicenseLevelReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if code, msg := req.validate(); code != "" {
+		s.apiError(c, http.StatusUnprocessableEntity, code, msg)
+		return
+	}
+	if code, msg := req.validateKeyPair(); code != "" {
+		s.apiError(c, http.StatusUnprocessableEntity, code, msg)
+		return
+	}
+
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	level := req.toStoreLevel(c.Param("slug"), enabled)
+	if err := s.Store.CreateLicenseLevel(c.Request.Context(), level); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+			return
+		}
+		if errors.Is(err, store.ErrDuplicate) {
+			s.apiError(c, http.StatusConflict, "DUPLICATE_LEVEL", "该授权等级已存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, level)
+}
+
+func (s *Server) adminGenerateLicenseLevel(c *gin.Context) {
+	var req adminLicenseLevelReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if code, msg := req.validate(); code != "" {
+		s.apiError(c, http.StatusUnprocessableEntity, code, msg)
+		return
+	}
+
+	publicKey, privateKey, err := license.GenerateKeyPair()
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	req.PublicKey = publicKey
+	req.PrivateKey = privateKey
+
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	level := req.toStoreLevel(c.Param("slug"), enabled)
+	if err := s.Store.CreateLicenseLevel(c.Request.Context(), level); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+			return
+		}
+		if errors.Is(err, store.ErrDuplicate) {
+			s.apiError(c, http.StatusConflict, "DUPLICATE_LEVEL", "该授权等级已存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, level)
+}
+
+func (s *Server) adminUpdateLicenseLevel(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_LEVEL_ID", "等级 ID 不正确")
+		return
+	}
+	var req adminLicenseLevelReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if code, msg := req.validate(); code != "" {
+		s.apiError(c, http.StatusUnprocessableEntity, code, msg)
+		return
+	}
+
+	ctx := c.Request.Context()
+	existing, err := s.Store.GetLicenseLevelByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "LEVEL_NOT_FOUND", "授权等级不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if strings.TrimSpace(req.PublicKey) == "" && strings.TrimSpace(req.PrivateKey) == "" {
+		req.PublicKey = existing.PublicKey
+		req.PrivateKey = existing.PrivateKey
+	} else if code, msg := req.validateKeyPair(); code != "" {
+		s.apiError(c, http.StatusUnprocessableEntity, code, msg)
+		return
+	}
+
+	enabled := existing.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	level := req.toStoreLevel(existing.AppSlug, enabled)
+	level.ID = id
+	if err := s.Store.UpdateLicenseLevel(ctx, level); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "LEVEL_NOT_FOUND", "授权等级不存在")
+			return
+		}
+		if errors.Is(err, store.ErrDuplicate) {
+			s.apiError(c, http.StatusConflict, "DUPLICATE_LEVEL", "该授权等级已存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, level)
+}
+
+func (s *Server) adminDeleteLicenseLevel(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_LEVEL_ID", "等级 ID 不正确")
+		return
+	}
+	if err := s.Store.DeleteLicenseLevel(c.Request.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "LEVEL_NOT_FOUND", "授权等级不存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func (s *Server) adminValidateKeyPair(c *gin.Context) {
+	var req struct {
+		PublicKey  string `json:"publicKey"`
+		PrivateKey string `json:"privateKey"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if err := license.ValidateKeyPair(req.PublicKey, req.PrivateKey); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_KEYPAIR", err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"valid": true})
+}
+
+func (s *Server) adminListActivations(c *gin.Context) {
+	code := strings.ToUpper(strings.TrimSpace(c.Query("code")))
+	if code == "" {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_CDK", "请填写激活码")
+		return
+	}
+	ctx := c.Request.Context()
+	cdkRecord, err := s.Store.GetCDKByCode(ctx, code)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "CDK_NOT_FOUND", "激活码不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if cdkRecord.AppSlug != c.Param("slug") {
+		s.apiError(c, http.StatusUnprocessableEntity, "APP_MISMATCH", "该激活码不属于此应用")
+		return
+	}
+	activations, err := s.Store.ListActivationsByCDK(ctx, cdkRecord.ID)
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"cdk": gin.H{
+			"code":         cdkRecord.Code,
+			"licenseLevel": cdkRecord.LicenseLevel,
+			"maxUses":      cdkRecord.MaxUses,
+			"revoked":      cdkRecord.Revoked,
+			"orderStatus":  cdkRecord.OrderStatus,
+			"used":         len(activations),
+		},
+		"activations": activations,
+	})
+}
+
+func (s *Server) adminUnbindActivation(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_ACTIVATION_ID", "绑定 ID 不正确")
+		return
+	}
+	if err := s.Store.UnbindActivation(c.Request.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "ACTIVATION_NOT_FOUND", "设备绑定不存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"unbound": true})
+}

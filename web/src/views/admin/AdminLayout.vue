@@ -20,6 +20,7 @@ function logout() {
       <nav class="admin-nav">
         <RouterLink to="/admin" class="admin-nav-item" exact-active-class="is-active">订单</RouterLink>
         <RouterLink to="/admin/apps" class="admin-nav-item" active-class="is-active">产品上架</RouterLink>
+        <RouterLink to="/admin/licenses" class="admin-nav-item" active-class="is-active">激活授权</RouterLink>
         <RouterLink to="/admin/versions" class="admin-nav-item" active-class="is-active">版本发布</RouterLink>
       </nav>
       <div class="admin-side-foot">

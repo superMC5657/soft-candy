@@ -7,11 +7,13 @@ import (
 )
 
 var (
-	ErrNotFound     = errors.New("not found")
-	ErrNotPending   = errors.New("order not pending")
-	ErrNotPaid      = errors.New("order not paid")
-	ErrDuplicate    = errors.New("duplicate entry")
-	ErrDuplicateCDK = errors.New("cdk already exists for order")
+	ErrNotFound      = errors.New("not found")
+	ErrNotPending    = errors.New("order not pending")
+	ErrNotPaid       = errors.New("order not paid")
+	ErrDuplicate     = errors.New("duplicate entry")
+	ErrDuplicateCDK  = errors.New("cdk already exists for order")
+	ErrRevoked       = errors.New("cdk revoked")
+	ErrLimitExceeded = errors.New("activation limit exceeded")
 )
 
 type Feature struct {
@@ -20,31 +22,70 @@ type Feature struct {
 }
 
 type App struct {
-	ID          int64     `json:"-"`
-	Slug        string    `json:"slug"`
-	Name        string    `json:"name"`
-	Category    string    `json:"category"`
-	Tagline     string    `json:"tagline"`
-	Description string    `json:"description"`
-	Price       float64   `json:"price"`
-	Accent      string    `json:"accent"`
-	DownloadURL string    `json:"downloadUrl"`
-	OnSale      bool      `json:"onSale"`
-	Features    []Feature `json:"features"`
+	ID                  int64     `json:"-"`
+	Slug                string    `json:"slug"`
+	Name                string    `json:"name"`
+	Category            string    `json:"category"`
+	Tagline             string    `json:"tagline"`
+	Description         string    `json:"description"`
+	Price               float64   `json:"price"`
+	Accent              string    `json:"accent"`
+	DownloadURL         string    `json:"downloadUrl"`
+	OnSale              bool      `json:"onSale"`
+	ActivationLimit     int       `json:"activationLimit"`
+	DefaultLicenseLevel string    `json:"defaultLicenseLevel"`
+	Features            []Feature `json:"features"`
 }
 
 type Order struct {
-	ID        int64      `json:"-"`
-	OrderNo   string     `json:"orderNo"`
-	AppID     int64      `json:"-"`
-	AppSlug   string     `json:"appSlug"`
-	AppName   string     `json:"appName"`
-	Email     string     `json:"email"`
-	Price     float64    `json:"price"`
-	Status    string     `json:"status"` // pending | paid | expired | refunded
-	CDK       string     `json:"cdk,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
-	PaidAt    *time.Time `json:"paidAt,omitempty"`
+	ID              int64      `json:"-"`
+	OrderNo         string     `json:"orderNo"`
+	AppID           int64      `json:"-"`
+	AppSlug         string     `json:"appSlug"`
+	AppName         string     `json:"appName"`
+	Email           string     `json:"email"`
+	Price           float64    `json:"price"`
+	Status          string     `json:"status"` // pending | paid | expired | refunded
+	CDK             string     `json:"cdk,omitempty"`
+	ActivationLimit int        `json:"activationLimit"`
+	LicenseLevel    string     `json:"licenseLevel"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	PaidAt          *time.Time `json:"paidAt,omitempty"`
+}
+
+type LicenseLevel struct {
+	ID          int64     `json:"id"`
+	AppSlug     string    `json:"appSlug"`
+	Name        string    `json:"name"`
+	Label       string    `json:"label"`
+	Description string    `json:"description"`
+	PublicKey   string    `json:"publicKey"`
+	PrivateKey  string    `json:"privateKey"`
+	Features    []string  `json:"features"`
+	Enabled     bool      `json:"enabled"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+type CDK struct {
+	ID           int64
+	Code         string
+	AppID        int64
+	AppSlug      string
+	LicenseLevel string
+	MaxUses      int
+	Revoked      bool
+	OrderStatus  string
+}
+
+type Activation struct {
+	ID           int64      `json:"id"`
+	CDKID        int64      `json:"cdkId"`
+	Code         string     `json:"code"`
+	AppSlug      string     `json:"appSlug"`
+	LicenseLevel string     `json:"licenseLevel"`
+	DeviceID     string     `json:"deviceId"`
+	ActivatedAt  time.Time  `json:"activatedAt"`
+	LastSeenAt   *time.Time `json:"lastSeenAt,omitempty"`
 }
 
 type Version struct {
@@ -77,8 +118,9 @@ type Store interface {
 	MarkOrderExpired(ctx context.Context, orderNo string) error
 	CountRecentOrdersByEmail(ctx context.Context, email string, since time.Duration) (int, error)
 
-	CreateCDK(ctx context.Context, orderID, appID int64, code string) error
+	CreateCDK(ctx context.Context, orderID, appID int64, code, licenseLevel string, maxUses int) error
 	GetCDKByOrder(ctx context.Context, orderID int64) (string, error)
+	GetCDKByCode(ctx context.Context, code string) (*CDK, error)
 
 	// 管理后台（共识第 6 节）
 	ListAllApps(ctx context.Context) ([]App, error) // 含已下架
@@ -92,4 +134,16 @@ type Store interface {
 	PublishVersion(ctx context.Context, v *Version) error
 	LatestVersion(ctx context.Context, slug, platform, channel string) (*Version, error)
 	ListVersions(ctx context.Context, slug string) ([]Version, error)
+
+	// Ed25519 授权（激活系统）
+	ListLicenseLevels(ctx context.Context, appSlug string) ([]LicenseLevel, error)
+	GetLicenseLevel(ctx context.Context, appSlug, name string) (*LicenseLevel, error)
+	GetLicenseLevelByID(ctx context.Context, id int64) (*LicenseLevel, error)
+	CreateLicenseLevel(ctx context.Context, level *LicenseLevel) error
+	UpdateLicenseLevel(ctx context.Context, level *LicenseLevel) error
+	DeleteLicenseLevel(ctx context.Context, id int64) error
+	BindDevice(ctx context.Context, cdkID int64, deviceID string) (bool, error)
+	GetActivation(ctx context.Context, cdkID int64, deviceID string) (*Activation, error)
+	ListActivationsByCDK(ctx context.Context, cdkID int64) ([]Activation, error)
+	UnbindActivation(ctx context.Context, id int64) error
 }

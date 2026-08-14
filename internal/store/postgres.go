@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -96,7 +97,8 @@ func (s *PostgresStore) GetAppBySlug(ctx context.Context, slug string) (*App, er
 
 func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any) ([]App, error) {
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		SELECT a.id, a.slug, a.name, a.category, a.tagline, a.description, a.price, a.accent, a.download_url, a.on_sale
+		SELECT a.id, a.slug, a.name, a.category, a.tagline, a.description, a.price, a.accent, a.download_url, a.on_sale,
+		       a.activation_limit, a.default_license_level
 		FROM apps a %s`, where), args...)
 	if err != nil {
 		return nil, err
@@ -107,7 +109,7 @@ func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any
 	ids := make([]int64, 0)
 	for rows.Next() {
 		var a App
-		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.DownloadURL, &a.OnSale); err != nil {
+		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.DownloadURL, &a.OnSale, &a.ActivationLimit, &a.DefaultLicenseLevel); err != nil {
 			return nil, err
 		}
 		a.Features = []Feature{}
@@ -154,12 +156,13 @@ func (s *PostgresStore) GetOrderByNo(ctx context.Context, orderNo string) (*Orde
 	var o Order
 	err := s.pool.QueryRow(ctx,
 		`SELECT o.id, o.order_no, o.app_id, a.slug, a.name, o.email, o.price, o.status, o.created_at, o.paid_at,
-		        COALESCE(c.code, '')
+		        COALESCE(c.code, ''), COALESCE(c.max_devices, a.activation_limit),
+		        COALESCE(c.license_level, a.default_license_level)
 		 FROM orders o
 		 JOIN apps a ON a.id = o.app_id
 		 LEFT JOIN cdks c ON c.order_id = o.id AND c.revoked = FALSE
 		 WHERE o.order_no = $1`, orderNo,
-	).Scan(&o.ID, &o.OrderNo, &o.AppID, &o.AppSlug, &o.AppName, &o.Email, &o.Price, &o.Status, &o.CreatedAt, &o.PaidAt, &o.CDK)
+	).Scan(&o.ID, &o.OrderNo, &o.AppID, &o.AppSlug, &o.AppName, &o.Email, &o.Price, &o.Status, &o.CreatedAt, &o.PaidAt, &o.CDK, &o.ActivationLimit, &o.LicenseLevel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -210,11 +213,29 @@ func (s *PostgresStore) CountRecentOrdersByEmail(ctx context.Context, email stri
 	return n, err
 }
 
-func (s *PostgresStore) CreateCDK(ctx context.Context, orderID, appID int64, code string) error {
+func (s *PostgresStore) CreateCDK(ctx context.Context, orderID, appID int64, code, licenseLevel string, maxUses int) error {
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO cdks (code, order_id, app_id, max_devices) VALUES ($1, $2, $3, 2)`,
-		code, orderID, appID)
+		`INSERT INTO cdks (code, order_id, app_id, license_level, max_devices) VALUES ($1, $2, $3, $4, $5)`,
+		code, orderID, appID, licenseLevel, maxUses)
 	return err
+}
+
+func (s *PostgresStore) GetCDKByCode(ctx context.Context, code string) (*CDK, error) {
+	var c CDK
+	err := s.pool.QueryRow(ctx, `
+		SELECT c.id, c.code, c.app_id, a.slug, c.license_level, c.max_devices, c.revoked, o.status
+		FROM cdks c
+		JOIN apps a ON a.id = c.app_id
+		JOIN orders o ON o.id = c.order_id
+		WHERE c.code = $1`, code,
+	).Scan(&c.ID, &c.Code, &c.AppID, &c.AppSlug, &c.LicenseLevel, &c.MaxUses, &c.Revoked, &c.OrderStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
 }
 
 func (s *PostgresStore) GetCDKByOrder(ctx context.Context, orderID int64) (string, error) {
@@ -239,10 +260,10 @@ func isUniqueViolation(err error) bool {
 
 func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, download_url, on_sale)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, download_url, on_sale, activation_limit, default_license_level)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
 		app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-		app.Price, app.Accent, app.DownloadURL, app.OnSale,
+		app.Price, app.Accent, app.DownloadURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
 	).Scan(&app.ID)
 	if isUniqueViolation(err) {
 		return ErrDuplicate
@@ -262,10 +283,11 @@ func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 
 func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
-		`UPDATE apps SET name=$2, category=$3, tagline=$4, description=$5, price=$6, accent=$7, download_url=$8, on_sale=$9
+		`UPDATE apps SET name=$2, category=$3, tagline=$4, description=$5, price=$6, accent=$7, download_url=$8, on_sale=$9,
+		 activation_limit=$10, default_license_level=$11
 		 WHERE slug=$1 RETURNING id`,
 		app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-		app.Price, app.Accent, app.DownloadURL, app.OnSale,
+		app.Price, app.Accent, app.DownloadURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
 	).Scan(&app.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -305,7 +327,8 @@ func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order,
 
 	rows, err := s.pool.Query(ctx, `
 		SELECT o.id, o.order_no, o.app_id, a.slug, a.name, o.email, o.price, o.status, o.created_at, o.paid_at,
-		       COALESCE(c.code, '')
+		       COALESCE(c.code, ''), COALESCE(c.max_devices, a.activation_limit),
+		       COALESCE(c.license_level, a.default_license_level)
 		FROM orders o
 		JOIN apps a ON a.id = o.app_id
 		LEFT JOIN cdks c ON c.order_id = o.id AND c.revoked = FALSE
@@ -319,7 +342,7 @@ func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order,
 	orders := []Order{}
 	for rows.Next() {
 		var o Order
-		if err := rows.Scan(&o.ID, &o.OrderNo, &o.AppID, &o.AppSlug, &o.AppName, &o.Email, &o.Price, &o.Status, &o.CreatedAt, &o.PaidAt, &o.CDK); err != nil {
+		if err := rows.Scan(&o.ID, &o.OrderNo, &o.AppID, &o.AppSlug, &o.AppName, &o.Email, &o.Price, &o.Status, &o.CreatedAt, &o.PaidAt, &o.CDK, &o.ActivationLimit, &o.LicenseLevel); err != nil {
 			return nil, 0, err
 		}
 		orders = append(orders, o)
@@ -347,6 +370,270 @@ func (s *PostgresStore) MarkOrderRefunded(ctx context.Context, orderNo string) e
 			return ErrNotFound
 		}
 		return ErrNotPaid
+	}
+	return nil
+}
+
+// ---------- Ed25519 授权 ----------
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanLicenseLevel(scanner rowScanner, l *LicenseLevel) error {
+	var features string
+	if err := scanner.Scan(&l.ID, &l.AppSlug, &l.Name, &l.Label, &l.Description,
+		&l.PublicKey, &l.PrivateKey, &features, &l.Enabled, &l.CreatedAt); err != nil {
+		return err
+	}
+	l.Features = splitFeatureNames(features)
+	return nil
+}
+
+func joinFeatureNames(features []string) string {
+	cleaned := make([]string, 0, len(features))
+	for _, f := range features {
+		if f = strings.TrimSpace(f); f != "" {
+			cleaned = append(cleaned, f)
+		}
+	}
+	return strings.Join(cleaned, ",")
+}
+
+func splitFeatureNames(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (s *PostgresStore) ListLicenseLevels(ctx context.Context, appSlug string) ([]LicenseLevel, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT l.id, a.slug, l.name, l.label, l.description, l.public_key, l.private_key,
+		       l.features, l.enabled, l.created_at
+		FROM app_license_levels l
+		JOIN apps a ON a.id = l.app_id
+		WHERE a.slug = $1
+		ORDER BY l.id`, appSlug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	levels := []LicenseLevel{}
+	for rows.Next() {
+		var l LicenseLevel
+		if err := scanLicenseLevel(rows, &l); err != nil {
+			return nil, err
+		}
+		levels = append(levels, l)
+	}
+	return levels, rows.Err()
+}
+
+func (s *PostgresStore) GetLicenseLevel(ctx context.Context, appSlug, name string) (*LicenseLevel, error) {
+	var l LicenseLevel
+	err := scanLicenseLevel(s.pool.QueryRow(ctx, `
+		SELECT l.id, a.slug, l.name, l.label, l.description, l.public_key, l.private_key,
+		       l.features, l.enabled, l.created_at
+		FROM app_license_levels l
+		JOIN apps a ON a.id = l.app_id
+		WHERE a.slug = $1 AND l.name = $2`, appSlug, name), &l)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+func (s *PostgresStore) GetLicenseLevelByID(ctx context.Context, id int64) (*LicenseLevel, error) {
+	var l LicenseLevel
+	err := scanLicenseLevel(s.pool.QueryRow(ctx, `
+		SELECT l.id, a.slug, l.name, l.label, l.description, l.public_key, l.private_key,
+		       l.features, l.enabled, l.created_at
+		FROM app_license_levels l
+		JOIN apps a ON a.id = l.app_id
+		WHERE l.id = $1`, id), &l)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+func (s *PostgresStore) CreateLicenseLevel(ctx context.Context, level *LicenseLevel) error {
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO app_license_levels (app_id, name, label, description, public_key, private_key, features, enabled)
+		SELECT id, $2, $3, $4, $5, $6, $7, $8 FROM apps WHERE slug = $1
+		RETURNING id, created_at`,
+		level.AppSlug, level.Name, level.Label, level.Description,
+		level.PublicKey, level.PrivateKey, joinFeatureNames(level.Features), level.Enabled,
+	).Scan(&level.ID, &level.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if isUniqueViolation(err) {
+		return ErrDuplicate
+	}
+	return err
+}
+
+func (s *PostgresStore) UpdateLicenseLevel(ctx context.Context, level *LicenseLevel) error {
+	err := s.pool.QueryRow(ctx, `
+		UPDATE app_license_levels l
+		SET name = $2, label = $3, description = $4, public_key = $5, private_key = $6,
+		    features = $7, enabled = $8
+		FROM apps a
+		WHERE l.id = $1 AND l.app_id = a.id
+		RETURNING l.id, a.slug, l.created_at`,
+		level.ID, level.Name, level.Label, level.Description,
+		level.PublicKey, level.PrivateKey, joinFeatureNames(level.Features), level.Enabled,
+	).Scan(&level.ID, &level.AppSlug, &level.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if isUniqueViolation(err) {
+		return ErrDuplicate
+	}
+	return err
+}
+
+func (s *PostgresStore) DeleteLicenseLevel(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM app_license_levels WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *PostgresStore) BindDevice(ctx context.Context, cdkID int64, deviceID string) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var maxUses int
+	var revoked bool
+	if err := tx.QueryRow(ctx,
+		`SELECT max_devices, revoked FROM cdks WHERE id = $1 FOR UPDATE`, cdkID,
+	).Scan(&maxUses, &revoked); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, ErrNotFound
+		}
+		return false, err
+	}
+	if revoked {
+		return false, ErrRevoked
+	}
+
+	var exists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM activations WHERE cdk_id = $1 AND device_id = $2)`,
+		cdkID, deviceID,
+	).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists {
+		if _, err := tx.Exec(ctx,
+			`UPDATE activations SET last_seen_at = now() WHERE cdk_id = $1 AND device_id = $2`,
+			cdkID, deviceID); err != nil {
+			return false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+
+	var count int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM activations WHERE cdk_id = $1`, cdkID,
+	).Scan(&count); err != nil {
+		return false, err
+	}
+	if count >= maxUses {
+		return false, ErrLimitExceeded
+	}
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO activations (cdk_id, device_id) VALUES ($1, $2)`,
+		cdkID, deviceID); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *PostgresStore) GetActivation(ctx context.Context, cdkID int64, deviceID string) (*Activation, error) {
+	var a Activation
+	err := s.pool.QueryRow(ctx, `
+		SELECT act.id, act.cdk_id, c.code, a.slug, c.license_level, act.device_id,
+		       act.activated_at, act.last_seen_at
+		FROM activations act
+		JOIN cdks c ON c.id = act.cdk_id
+		JOIN apps a ON a.id = c.app_id
+		WHERE act.cdk_id = $1 AND act.device_id = $2`,
+		cdkID, deviceID,
+	).Scan(&a.ID, &a.CDKID, &a.Code, &a.AppSlug, &a.LicenseLevel, &a.DeviceID, &a.ActivatedAt, &a.LastSeenAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *PostgresStore) ListActivationsByCDK(ctx context.Context, cdkID int64) ([]Activation, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT act.id, act.cdk_id, c.code, a.slug, c.license_level, act.device_id,
+		       act.activated_at, act.last_seen_at
+		FROM activations act
+		JOIN cdks c ON c.id = act.cdk_id
+		JOIN apps a ON a.id = c.app_id
+		WHERE act.cdk_id = $1
+		ORDER BY act.activated_at DESC`, cdkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	activations := []Activation{}
+	for rows.Next() {
+		var a Activation
+		if err := rows.Scan(&a.ID, &a.CDKID, &a.Code, &a.AppSlug, &a.LicenseLevel,
+			&a.DeviceID, &a.ActivatedAt, &a.LastSeenAt); err != nil {
+			return nil, err
+		}
+		activations = append(activations, a)
+	}
+	return activations, rows.Err()
+}
+
+func (s *PostgresStore) UnbindActivation(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM activations WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
 	}
 	return nil
 }

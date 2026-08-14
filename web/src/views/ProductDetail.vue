@@ -42,7 +42,7 @@ useReveal(loaded)
           <p class="tagline">{{ product.tagline }}</p>
           <p class="price">
             ¥ {{ product.price }}
-            <span class="term">一次买断 · 可激活 2 台设备</span>
+            <span class="term">一次买断 · 最多可激活 {{ product.activationLimit || 2 }} 台设备</span>
           </p>
           <div class="actions">
             <RouterLink class="btn btn-primary" :to="`/buy/${product.slug}`">立即购买</RouterLink>
@@ -74,7 +74,7 @@ useReveal(loaded)
           <ul>
             <li>激活码激活后不支持退款</li>
             <li>暂不提供发票</li>
-            <li>每个激活码可激活 2 台设备，凭邮箱 + 订单号可人工找回</li>
+            <li>每个激活码最多可激活 {{ product.activationLimit || 2 }} 台设备，凭邮箱 + 订单号可人工找回</li>
           </ul>
         </div>
       </div>

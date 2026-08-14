@@ -1,0 +1,643 @@
+<script setup>
+import { onMounted, reactive, ref, watch } from 'vue'
+import {
+  listApps,
+  listLicenseLevels,
+  createLicenseLevel,
+  generateLicenseLevel,
+  updateLicenseLevel,
+  deleteLicenseLevel,
+  validateKeyPair,
+  listActivations,
+  unbindActivation
+} from '../../api/admin'
+
+const apps = ref([])
+const slug = ref('')
+const levels = ref([])
+const notice = ref('')
+const noticeKind = ref('ok')
+
+const editing = ref(false)
+const isCreate = ref(true)
+const saving = ref(false)
+const formError = ref('')
+
+const emptyForm = () => ({
+  name: '',
+  label: '',
+  description: '',
+  publicKey: '',
+  privateKey: '',
+  features: '',
+  enabled: true
+})
+
+const form = reactive(emptyForm())
+
+const activationCode = ref('')
+const cdkInfo = ref(null)
+const activations = ref([])
+const activationLoading = ref(false)
+
+async function loadApps() {
+  try {
+    apps.value = await listApps()
+    if (!slug.value && apps.value.length > 0) slug.value = apps.value[0].slug
+  } catch (e) {
+    show(e.message ?? '加载失败', 'err')
+  }
+}
+
+async function loadLevels() {
+  if (!slug.value) return
+  try {
+    levels.value = await listLicenseLevels(slug.value)
+  } catch (e) {
+    show(e.message ?? '加载失败', 'err')
+  }
+}
+
+function show(text, kind = 'ok') {
+  notice.value = text
+  noticeKind.value = kind
+  if (kind === 'ok') setTimeout(() => (notice.value = ''), 5000)
+}
+
+function toFeatures(text) {
+  return text
+    .split(/[\n,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function openCreate() {
+  Object.assign(form, emptyForm())
+  isCreate.value = true
+  editing.value = true
+  formError.value = ''
+}
+
+function openEdit(level) {
+  Object.assign(form, {
+    name: level.name,
+    label: level.label,
+    description: level.description,
+    publicKey: level.publicKey,
+    privateKey: level.privateKey,
+    features: (level.features || []).join('\n'),
+    enabled: level.enabled
+  })
+  isCreate.value = false
+  editing.value = true
+  formError.value = ''
+}
+
+async function submit() {
+  formError.value = ''
+  saving.value = true
+  const payload = { ...form, features: toFeatures(form.features) }
+  try {
+    if (isCreate.value) {
+      await createLicenseLevel(slug.value, payload)
+      show('已保存授权等级')
+    } else {
+      const target = levels.value.find((item) => item.name === form.name)
+      if (!target) throw new Error('找不到当前授权等级')
+      await updateLicenseLevel(target.id, payload)
+      show('已更新授权等级')
+    }
+    editing.value = false
+    loadLevels()
+  } catch (e) {
+    formError.value = e.message ?? '保存失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function generate() {
+  formError.value = ''
+  saving.value = true
+  const payload = { ...form, features: toFeatures(form.features) }
+  try {
+    const level = await generateLicenseLevel(slug.value, payload)
+    show(`已生成并保存：${level.label || level.name}`)
+    editing.value = false
+    loadLevels()
+  } catch (e) {
+    formError.value = e.message ?? '生成失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function checkKeyPair() {
+  formError.value = ''
+  try {
+    await validateKeyPair({ publicKey: form.publicKey, privateKey: form.privateKey })
+    show('密钥对验证通过')
+  } catch (e) {
+    formError.value = e.message ?? '密钥对验证失败'
+  }
+}
+
+async function removeLevel(level) {
+  if (!window.confirm(`删除授权等级 ${level.name}？已有令牌会因此无法继续续验。`)) return
+  try {
+    await deleteLicenseLevel(level.id)
+    show('已删除授权等级')
+    loadLevels()
+  } catch (e) {
+    show(e.message ?? '删除失败', 'err')
+  }
+}
+
+async function searchActivations() {
+  if (!activationCode.value.trim()) return
+  activationLoading.value = true
+  try {
+    const data = await listActivations(slug.value, activationCode.value.trim())
+    cdkInfo.value = data.cdk
+    activations.value = data.activations
+  } catch (e) {
+    cdkInfo.value = null
+    activations.value = []
+    show(e.message ?? '查询失败', 'err')
+  } finally {
+    activationLoading.value = false
+  }
+}
+
+async function doUnbind(item) {
+  if (!window.confirm(`解绑设备 ${item.deviceId}？解绑后会释放一个可用次数。`)) return
+  try {
+    await unbindActivation(slug.value, item.id)
+    show('已解绑设备')
+    searchActivations()
+  } catch (e) {
+    show(e.message ?? '解绑失败', 'err')
+  }
+}
+
+function fmtTime(iso) {
+  return iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—'
+}
+
+watch(slug, () => {
+  editing.value = false
+  loadLevels()
+})
+
+onMounted(() => {
+  loadApps().then(loadLevels)
+})
+</script>
+
+<template>
+  <section class="page">
+    <header class="page-head">
+      <div>
+        <h1>激活授权</h1>
+        <p class="page-sub">每个应用独立配置 Ed25519 多级密钥；付费后自动发码并受应用可用次数限制</p>
+      </div>
+      <div class="head-select">
+        <span>产品</span>
+        <select v-model="slug">
+          <option v-for="app in apps" :key="app.slug" :value="app.slug">{{ app.name }}（{{ app.slug }}）</option>
+        </select>
+      </div>
+    </header>
+
+    <p v-if="notice" class="notice" :class="noticeKind" role="status">{{ notice }}</p>
+
+    <div class="layout">
+      <form v-if="editing" class="form-card" @submit.prevent="submit">
+        <h2>{{ isCreate ? '新增授权等级' : `编辑 · ${form.label || form.name}` }}</h2>
+        <div class="grid">
+          <label>
+            <span>等级标识</span>
+            <input v-model="form.name" placeholder="如 pro / enterprise" required :disabled="!isCreate" />
+          </label>
+          <label>
+            <span>等级名称</span>
+            <input v-model="form.label" placeholder="如 专业版" required />
+          </label>
+        </div>
+        <label>
+          <span>等级说明</span>
+          <textarea v-model="form.description" rows="2" placeholder="该等级包含的能力说明（可选）"></textarea>
+        </label>
+        <label>
+          <span>能力标识（每行一个，写入 JWT features）</span>
+          <textarea v-model="form.features" rows="4" placeholder="pro&#10;ocr&#10;sync"></textarea>
+        </label>
+        <label class="check">
+          <input v-model="form.enabled" type="checkbox" />
+          <span>启用该等级（停用后不再接受新激活）</span>
+        </label>
+        <label>
+          <span>Ed25519 公钥 PEM</span>
+          <textarea v-model="form.publicKey" rows="5" placeholder="-----BEGIN PUBLIC KEY-----" required></textarea>
+        </label>
+        <label>
+          <span>Ed25519 私钥 PEM</span>
+          <textarea v-model="form.privateKey" rows="7" placeholder="-----BEGIN PRIVATE KEY-----" required></textarea>
+        </label>
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" @click="editing = false">取消</button>
+          <button type="button" class="btn btn-secondary" @click="checkKeyPair" :disabled="saving">验证密钥对</button>
+          <button type="button" class="btn btn-secondary" @click="generate" :disabled="saving">生成并保存</button>
+          <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
+        </div>
+      </form>
+
+      <div v-else class="form-card intro-card">
+        <h2>授权等级</h2>
+        <p>支持按产品配置多个能力等级，例如 pro、enterprise。每个等级使用独立 Ed25519 私钥签发 JWT，客户端只需烧入对应公钥。</p>
+        <div class="intro-row">
+          <span>单码可用次数</span>
+          <strong>由产品上架页的「单个激活码可用次数」控制</strong>
+        </div>
+        <button class="btn btn-primary" type="button" @click="openCreate">新增授权等级</button>
+      </div>
+
+      <div class="table-card">
+        <table>
+          <thead>
+            <tr>
+              <th>标识</th>
+              <th>名称</th>
+              <th>能力</th>
+              <th>状态</th>
+              <th>公钥</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="levels.length === 0">
+              <td colspan="6" class="empty">尚未配置授权等级，请先新增或生成密钥</td>
+            </tr>
+            <tr v-for="level in levels" :key="level.id">
+              <td class="mono">{{ level.name }}</td>
+              <td>{{ level.label || level.name }}</td>
+              <td>{{ (level.features || []).join(', ') || '—' }}</td>
+              <td><span class="tag" :class="level.enabled ? 'on' : 'off'">{{ level.enabled ? '启用' : '停用' }}</span></td>
+              <td class="key-cell"><code>{{ level.publicKey }}</code></td>
+              <td class="ops">
+                <button type="button" @click="openEdit(level)">编辑</button>
+                <button type="button" class="danger" @click="removeLevel(level)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="activation-section">
+      <h2>设备绑定</h2>
+      <form class="activation-search" @submit.prevent="searchActivations">
+        <input v-model="activationCode" placeholder="输入激活码查询已绑定设备" />
+        <button class="btn btn-primary" type="submit" :disabled="activationLoading">{{ activationLoading ? '查询中…' : '查询' }}</button>
+      </form>
+
+      <div v-if="cdkInfo" class="cdk-meta">
+        <span>等级：{{ cdkInfo.licenseLevel }}</span>
+        <span>已用：{{ cdkInfo.used }} / {{ cdkInfo.maxUses }}</span>
+        <span>状态：{{ cdkInfo.revoked ? '已作废' : cdkInfo.orderStatus }}</span>
+      </div>
+
+      <div class="table-card">
+        <table>
+          <thead>
+            <tr>
+              <th>激活码</th>
+              <th>设备 ID</th>
+              <th>激活时间</th>
+              <th>最近在线</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="cdkInfo && activations.length === 0">
+              <td colspan="5" class="empty">该激活码尚未绑定设备</td>
+            </tr>
+            <tr v-if="!cdkInfo">
+              <td colspan="5" class="empty">输入激活码后查询设备绑定</td>
+            </tr>
+            <tr v-for="item in activations" :key="item.id">
+              <td class="mono">{{ item.code }}</td>
+              <td class="mono device">{{ item.deviceId }}</td>
+              <td>{{ fmtTime(item.activatedAt) }}</td>
+              <td>{{ fmtTime(item.lastSeenAt) }}</td>
+              <td class="ops"><button type="button" class="danger" @click="doUnbind(item)">解绑</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.page-head h1 {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.page-sub {
+  color: var(--text-secondary);
+  font-size: 14px;
+  margin-top: 4px;
+}
+
+.head-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.head-select select {
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d2d2d7;
+  border-radius: var(--radius-field);
+  background: var(--bg-primary);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.notice {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  font-size: 14px;
+}
+
+.notice.ok {
+  background: rgba(36, 138, 61, 0.1);
+  color: var(--success);
+}
+
+.notice.err {
+  background: rgba(215, 0, 21, 0.08);
+  color: var(--danger);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 440px) 1fr;
+  gap: 24px;
+  align-items: start;
+  margin-top: 24px;
+}
+
+@media (max-width: 1000px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.form-card,
+.table-card {
+  background: var(--bg-primary);
+  border-radius: var(--radius-card);
+  padding: 24px;
+}
+
+.form-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.form-card h2,
+.activation-section h2 {
+  font-size: 18px;
+}
+
+.intro-card p {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.intro-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--bg-alt);
+  border-radius: var(--radius-field);
+  padding: 12px;
+}
+
+.intro-row strong {
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+input,
+select,
+textarea {
+  padding: 10px 14px;
+  border: 1px solid #d2d2d7;
+  border-radius: var(--radius-field);
+  font-family: inherit;
+  font-size: 14px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.form-error {
+  font-size: 14px;
+  color: var(--danger);
+}
+
+.form-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.form-actions .btn {
+  height: 40px;
+  padding: 0 20px;
+  font-size: 13px;
+}
+
+.form-actions .btn:disabled {
+  opacity: 0.6;
+}
+
+.table-card {
+  overflow-x: auto;
+  padding: 0;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 720px;
+}
+
+th {
+  text-align: left;
+  padding: 14px 16px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  border-bottom: 1px solid #e8e8ed;
+  white-space: nowrap;
+}
+
+td {
+  padding: 14px 16px;
+  border-bottom: 1px solid #f0f0f2;
+  vertical-align: top;
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.device {
+  word-break: break-all;
+  max-width: 260px;
+}
+
+.key-cell code {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.tag {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 980px;
+  font-size: 12px;
+}
+
+.tag.on {
+  background: rgba(36, 138, 61, 0.12);
+  color: var(--success);
+}
+
+.tag.off {
+  background: var(--bg-alt);
+  color: var(--text-secondary);
+}
+
+.ops {
+  white-space: nowrap;
+}
+
+.ops button {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+  margin-right: 10px;
+}
+
+.ops button:hover {
+  text-decoration: underline;
+}
+
+.ops button.danger {
+  color: var(--danger);
+}
+
+.empty {
+  text-align: center;
+  color: var(--text-secondary);
+  padding: 40px;
+}
+
+.activation-section {
+  margin-top: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.activation-search {
+  display: flex;
+  gap: 12px;
+}
+
+.activation-search input {
+  width: min(420px, 100%);
+  font-family: var(--font-mono);
+}
+
+.activation-search .btn {
+  height: 40px;
+  padding: 0 24px;
+  font-size: 14px;
+}
+
+.cdk-meta {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+</style>

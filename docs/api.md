@@ -53,6 +53,8 @@
   "price": 68,
   "email": "user@example.com",
   "cdk": "SDX4-K9TP-2M7Q-W3HZ",
+  "activationLimit": 2,
+  "licenseLevel": "pro",
   "createdAt": "2026-08-11T12:34:56+08:00",
   "paidAt": "2026-08-11T12:36:02+08:00"
 }
@@ -75,13 +77,14 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 
 字段规则：
 - `cdk` 仅在 `paid` / `refunded` 时返回（`refunded` 时 CDK 已作废，前端只展示退款态）
+- `activationLimit` 为单个激活码的最大可用次数；`licenseLevel` 为该码绑定的授权等级
 - 订单不存在返回 `404 { "error": "ORDER_NOT_FOUND" }`
 - 前端轮询策略：每 2 秒一次，最多 90 次（3 分钟）；终态（`paid`/`expired`/`refunded`）停止轮询
 
 ## 3. 服务端回调流程（后端实现备忘，前端不感知）
 
 1. 虎皮椒异步通知 → 验签 → 幂等处理
-2. 订单置 `paid`，自动生成 CDK（1 CDK = 2 台设备）
+2. 订单置 `paid`，自动生成 CDK（可用次数取自该应用的 `activationLimit`）
 3. 邮件发送 CDK 至订单邮箱（SMTP 抽象层）
 4. 防掉单：管理后台可按订单号手动补发卡密（共识第 3 节）
 
@@ -127,6 +130,49 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 ```
 
 无已发布版本返回 `404 VERSION_NOT_FOUND`。版本取该 slug+平台+通道下号最大者（约定纯数字版本号，如 `1.2.10`）。
+
+## 4.2 客户端激活（Ed25519 授权）
+
+`POST /api/v1/apps/{slug}/activate`
+
+请求：
+
+```json
+{ "code": "SDX4-K9TP-2M7Q-W3HZ", "deviceId": "machine-hash-00000001", "level": "pro" }
+```
+
+`level` 可省略，省略时使用激活码所属等级。成功 `200` 返回 Ed25519 签名的 JWT：
+
+```json
+{
+  "license": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9...",
+  "expiresAt": "2026-09-14T12:00:00+08:00",
+  "appSlug": "sujiya",
+  "level": "pro",
+  "levelLabel": "专业版",
+  "deviceId": "machine-hash-00000001"
+}
+```
+
+JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/features/iat/exp`，由对应应用对应等级的 Ed25519 私钥签名。
+
+## 4.3 客户端在线续验
+
+`POST /api/v1/apps/{slug}/verify`
+
+请求：
+
+```json
+{ "deviceId": "machine-hash-00000001", "license": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9..." }
+```
+
+成功 `200`：
+
+```json
+{ "valid": true, "license": "新令牌", "expiresAt": "2026-09-14T12:00:00+08:00" }
+```
+
+服务端会用应用公钥验签，并确认激活码有效且该设备仍绑定；通过后签发新令牌延长离线宽限期。
 
 ## 5. 模拟回调端点（仅 mock 渠道）
 
@@ -184,19 +230,27 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 |---|---|---|
 | `GET` | `/admin/apps` | 全部产品（含下架，带 `onSale`） |
 | `POST` | `/admin/apps` | 新增产品（slug 小写字母数字连字符 2-32 位；重复 `409 DUPLICATE_SLUG`） |
-| `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架切换；slug 不可改） |
+| `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架、激活次数与默认授权等级；slug 不可改） |
 | `GET` | `/admin/orders?status=&email=&limit=&offset=` | 订单分页列表，返回 `{ orders, total }` |
 | `POST` | `/admin/orders/{orderNo}/reissue-cdk` | 补发卡密：作废旧码 → 生成新码 → 邮件补发（仅 `paid`） |
 | `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK → 置 `refunded` → 邮件通知（仅 `paid`） |
 | `GET` | `/admin/apps/{slug}/versions` | 版本发布历史 |
 | `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, downloadUrl, notes?, forceUpdate? }`（重复 `409 DUPLICATE_VERSION`） |
+| `GET` | `/admin/apps/{slug}/license-levels` | 该产品的 Ed25519 授权等级（含公私钥 PEM） |
+| `POST` | `/admin/apps/{slug}/license-levels` | 手动录入授权等级：`{ name, label?, description?, publicKey, privateKey, features?, enabled? }` |
+| `POST` | `/admin/apps/{slug}/license-levels/generate` | 生成并保存一对 Ed25519 密钥：`{ name, label?, description?, features?, enabled? }` |
+| `PUT` | `/admin/license-levels/{id}` | 更新授权等级；留空公钥/私钥表示沿用原密钥 |
+| `DELETE` | `/admin/license-levels/{id}` | 删除授权等级 |
+| `POST` | `/admin/license-keypairs/validate` | 校验 `{ publicKey, privateKey }` 是否为匹配的 Ed25519 密钥对 |
+| `GET` | `/admin/apps/{slug}/activations?code=` | 查询激活码的设备绑定与已用次数 |
+| `POST` | `/admin/apps/{slug}/activations/{id}/unbind` | 人工解绑设备，释放一个可用次数 |
 
 退款链说明：渠道退款失败（`502 REFUND_FAILED`）时订单保持原状态不变，可重试；
-mock 渠道下退款为本地状态变更（无真实资金流）。设备解绑随客户端激活系统落地后并入退款链。
+mock 渠道下退款为本地状态变更（无真实资金流）。退款会作废 CDK；需要释放单台设备时，
+可在管理后台激活授权页人工解绑。
 
 错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION`（422）、
 `NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）。
 
 开发辅助：`go run ./scripts/totcp <BASE32_SECRET>` 打印当前 TOTP 动态码（curl 登录用）；
 `scripts/e2e-admin.ps1` 为管理端全链路验证脚本。
-

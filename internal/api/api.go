@@ -49,6 +49,8 @@ func (s *Server) Register(r *gin.Engine) {
 		v1.GET("/apps", s.listApps)
 		v1.GET("/apps/:slug", s.getApp)
 		v1.GET("/apps/:slug/latest", s.getLatestVersion) // 客户端检查更新（共识第 4 节）
+		v1.POST("/apps/:slug/activate", s.activateLicense)
+		v1.POST("/apps/:slug/verify", s.verifyLicense)
 		v1.POST("/orders", s.createOrder)
 		v1.GET("/orders/:orderNo", s.getOrder)
 		v1.POST("/pay/notify", s.payNotify)
@@ -119,13 +121,15 @@ func (s *Server) createOrder(c *gin.Context) {
 	}
 
 	order := &store.Order{
-		OrderNo: genOrderNo(),
-		AppID:   app.ID,
-		AppSlug: app.Slug,
-		AppName: app.Name,
-		Email:   req.Email,
-		Price:   app.Price,
-		Status:  "pending",
+		OrderNo:         genOrderNo(),
+		AppID:           app.ID,
+		AppSlug:         app.Slug,
+		AppName:         app.Name,
+		Email:           req.Email,
+		Price:           app.Price,
+		Status:          "pending",
+		ActivationLimit: app.ActivationLimit,
+		LicenseLevel:    app.DefaultLicenseLevel,
 	}
 	if err := s.Store.CreateOrder(c.Request.Context(), order); err != nil {
 		s.serverError(c, err)
@@ -232,15 +236,23 @@ func (s *Server) settle(c *gin.Context, orderNo string) (*store.Order, error) {
 	if err != nil {
 		return nil, fmt.Errorf("生成 CDK 失败: %w", err)
 	}
-	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code); err != nil {
+	maxUses := order.ActivationLimit
+	if maxUses <= 0 {
+		maxUses = 2
+	}
+	level := order.LicenseLevel
+	if level == "" {
+		level = "pro"
+	}
+	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code, level, maxUses); err != nil {
 		return nil, fmt.Errorf("写入 CDK 失败: %w", err)
 	}
 	order.CDK = code
 
 	// 邮件送达：失败仅记录日志，页面展示为主送达通道
 	subject := fmt.Sprintf("【软糖铺】%s 激活码", order.AppName)
-	body := fmt.Sprintf("感谢购买 %s！\n\n你的激活码：%s\n订单号：%s\n\n每个激活码可激活 2 台设备。\n如遗失激活码，可凭本邮箱与订单号联系支持找回。\n激活后不支持退款。",
-		order.AppName, code, order.OrderNo)
+	body := fmt.Sprintf("感谢购买 %s！\n\n你的激活码：%s\n授权等级：%s\n订单号：%s\n\n每个激活码最多可激活 %d 台设备。\n如遗失激活码，可凭本邮箱与订单号联系支持找回。\n激活后不支持退款。",
+		order.AppName, code, level, order.OrderNo, maxUses)
 	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
 		log.Printf("[mail] 发送失败 orderNo=%s to=%s: %v", orderNo, order.Email, err)
 	}

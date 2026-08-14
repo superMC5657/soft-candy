@@ -38,6 +38,20 @@ Write-Host "4. 订单列表: total=$($orders.total) 首单=$($orders.orders[0].o
 $re = Json 'POST' "$base/api/v1/admin/orders/$($created.orderNo)/reissue-cdk" @{} $tok
 Write-Host "5. 补发: 新码=$($re.cdk) (应与旧码 $($paid.cdk) 不同: $($re.cdk -ne $paid.cdk))"
 
+# 5.1 为产品生成 Ed25519 授权等级，并验证激活 + 在线续验
+$level = Json 'POST' "$base/api/v1/admin/apps/sujiya/license-levels/generate" @{
+    name = 'pro'; label = '专业版'; features = @('pro', 'ocr')
+} $tok
+Write-Host "5.1 生成授权等级: name=$($level.name) id=$($level.id)"
+$act = Json 'POST' "$base/api/v1/apps/sujiya/activate" @{
+    code = $re.cdk; deviceId = 'e2e-device-00000001'; level = 'pro'
+}
+Write-Host "5.2 客户端激活: app=$($act.appSlug) level=$($act.level) token 长度=$($act.license.Length)"
+$ver = Json 'POST' "$base/api/v1/apps/sujiya/verify" @{
+    deviceId = 'e2e-device-00000001'; license = $act.license
+}
+Write-Host "5.3 在线续验: valid=$($ver.valid) token 长度=$($ver.license.Length)"
+
 # 6. 新增产品 + 编辑上下架
 $new = Json 'POST' "$base/api/v1/admin/apps" @{
     slug = 'demoapp'; name = '演示应用'; category = '效率工具'

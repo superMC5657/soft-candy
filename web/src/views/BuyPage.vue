@@ -55,7 +55,7 @@ const submit = async () => {
         <span class="icon" :style="{ background: product.accent }">{{ product.name[0] }}</span>
         <div class="summary-text">
           <p class="name">{{ product.name }}</p>
-          <p class="term">一次买断 · 可激活 2 台设备</p>
+          <p class="term">一次买断 · 最多可激活 {{ product.activationLimit || 2 }} 台设备</p>
         </div>
         <p class="price">¥ {{ product.price }}</p>
       </div>

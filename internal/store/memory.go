@@ -10,21 +10,36 @@ import (
 
 // MemoryStore 仅用于本地联调（STORE_DRIVER=memory），数据不持久化。
 type MemoryStore struct {
-	mu         sync.Mutex
-	apps       []App
-	appBySlug  map[string]int
-	orders     map[string]*Order
-	orderSeq   []*Order // 按创建顺序，用于管理端倒序列表
-	cdkByOrder map[int64]string
-	versions   []Version
-	nextID     int64
+	mu            sync.Mutex
+	apps          []App
+	appBySlug     map[string]int
+	orders        map[string]*Order
+	orderByID     map[int64]*Order
+	orderSeq      []*Order // 按创建顺序，用于管理端倒序列表
+	cdkByOrder    map[int64]*memoryCDK
+	cdkByCode     map[string]*memoryCDK
+	licenseLevels []LicenseLevel
+	activations   []Activation
+	versions      []Version
+	nextID        int64
+}
+
+type memoryCDK struct {
+	OrderID      int64
+	Code         string
+	AppID        int64
+	LicenseLevel string
+	MaxUses      int
+	Revoked      bool
 }
 
 func NewMemoryStore() *MemoryStore {
 	s := &MemoryStore{
 		appBySlug:  map[string]int{},
 		orders:     map[string]*Order{},
-		cdkByOrder: map[int64]string{},
+		orderByID:  map[int64]*Order{},
+		cdkByOrder: map[int64]*memoryCDK{},
+		cdkByCode:  map[string]*memoryCDK{},
 	}
 	for _, app := range SeedApps {
 		s.apps = append(s.apps, app)
@@ -105,6 +120,7 @@ func (s *MemoryStore) CreateOrder(_ context.Context, o *Order) error {
 	}
 	cp := *o
 	s.orders[o.OrderNo] = &cp
+	s.orderByID[o.ID] = &cp
 	s.orderSeq = append(s.orderSeq, &cp)
 	return nil
 }
@@ -123,8 +139,10 @@ func (s *MemoryStore) ListOrders(_ context.Context, f OrderFilter) ([]Order, int
 			continue
 		}
 		cp := *o
-		if code, ok := s.cdkByOrder[o.ID]; ok {
-			cp.CDK = code
+		if rec, ok := s.cdkByOrder[o.ID]; ok && !rec.Revoked {
+			cp.CDK = rec.Code
+			cp.LicenseLevel = rec.LicenseLevel
+			cp.ActivationLimit = rec.MaxUses
 		}
 		filtered = append(filtered, cp)
 	}
@@ -150,7 +168,9 @@ func (s *MemoryStore) ListOrders(_ context.Context, f OrderFilter) ([]Order, int
 func (s *MemoryStore) RevokeCDKsByOrder(_ context.Context, orderID int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.cdkByOrder, orderID)
+	if rec, ok := s.cdkByOrder[orderID]; ok {
+		rec.Revoked = true
+	}
 	return nil
 }
 
@@ -244,8 +264,10 @@ func (s *MemoryStore) GetOrderByNo(_ context.Context, orderNo string) (*Order, e
 		return nil, ErrNotFound
 	}
 	cp := *o
-	if code, ok := s.cdkByOrder[o.ID]; ok {
-		cp.CDK = code
+	if rec, ok := s.cdkByOrder[o.ID]; ok && !rec.Revoked {
+		cp.CDK = rec.Code
+		cp.LicenseLevel = rec.LicenseLevel
+		cp.ActivationLimit = rec.MaxUses
 	}
 	return &cp, nil
 }
@@ -293,24 +315,248 @@ func (s *MemoryStore) CountRecentOrdersByEmail(_ context.Context, email string, 
 	return n, nil
 }
 
-func (s *MemoryStore) CreateCDK(_ context.Context, orderID, _ int64, code string) error {
+func (s *MemoryStore) CreateCDK(_ context.Context, orderID, appID int64, code, licenseLevel string, maxUses int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.cdkByOrder[orderID]; ok {
+	if rec, ok := s.cdkByOrder[orderID]; ok && !rec.Revoked {
 		return ErrDuplicateCDK
 	}
-	s.cdkByOrder[orderID] = code
+	if old, ok := s.cdkByOrder[orderID]; ok {
+		delete(s.cdkByCode, old.Code)
+	}
+	rec := &memoryCDK{
+		OrderID: orderID, Code: code, AppID: appID,
+		LicenseLevel: licenseLevel, MaxUses: maxUses,
+	}
+	s.cdkByOrder[orderID] = rec
+	s.cdkByCode[code] = rec
 	return nil
 }
 
 func (s *MemoryStore) GetCDKByOrder(_ context.Context, orderID int64) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	code, ok := s.cdkByOrder[orderID]
+	rec, ok := s.cdkByOrder[orderID]
 	if !ok {
 		return "", ErrNotFound
 	}
-	return code, nil
+	if rec.Revoked {
+		return "", ErrNotFound
+	}
+	return rec.Code, nil
+}
+
+func (s *MemoryStore) GetCDKByCode(_ context.Context, code string) (*CDK, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.cdkByCode[strings.ToUpper(code)]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	order, ok := s.orderByID[rec.OrderID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &CDK{
+		ID:           order.ID,
+		Code:         rec.Code,
+		AppID:        rec.AppID,
+		AppSlug:      order.AppSlug,
+		LicenseLevel: rec.LicenseLevel,
+		MaxUses:      rec.MaxUses,
+		Revoked:      rec.Revoked,
+		OrderStatus:  order.Status,
+	}, nil
+}
+
+func (s *MemoryStore) ListLicenseLevels(_ context.Context, appSlug string) ([]LicenseLevel, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []LicenseLevel{}
+	for _, l := range s.licenseLevels {
+		if l.AppSlug == appSlug {
+			out = append(out, cloneLicenseLevel(l))
+		}
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) GetLicenseLevel(_ context.Context, appSlug, name string) (*LicenseLevel, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.licenseLevels {
+		if l.AppSlug == appSlug && l.Name == name {
+			cp := cloneLicenseLevel(l)
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (s *MemoryStore) GetLicenseLevelByID(_ context.Context, id int64) (*LicenseLevel, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.licenseLevels {
+		if l.ID == id {
+			cp := cloneLicenseLevel(l)
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (s *MemoryStore) CreateLicenseLevel(_ context.Context, level *LicenseLevel) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.appBySlug[level.AppSlug]; !ok {
+		return ErrNotFound
+	}
+	for _, l := range s.licenseLevels {
+		if l.AppSlug == level.AppSlug && l.Name == level.Name {
+			return ErrDuplicate
+		}
+	}
+	s.nextID++
+	level.ID = s.nextID
+	level.CreatedAt = time.Now()
+	level.Features = cloneStrings(level.Features)
+	s.licenseLevels = append(s.licenseLevels, *level)
+	return nil
+}
+
+func (s *MemoryStore) UpdateLicenseLevel(_ context.Context, level *LicenseLevel) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.licenseLevels {
+		l := &s.licenseLevels[i]
+		if l.ID != level.ID {
+			continue
+		}
+		for j, other := range s.licenseLevels {
+			if i != j && other.AppSlug == l.AppSlug && other.Name == level.Name {
+				return ErrDuplicate
+			}
+		}
+		l.Name = level.Name
+		l.Label = level.Label
+		l.Description = level.Description
+		l.PublicKey = level.PublicKey
+		l.PrivateKey = level.PrivateKey
+		l.Features = cloneStrings(level.Features)
+		l.Enabled = level.Enabled
+		level.AppSlug = l.AppSlug
+		level.CreatedAt = l.CreatedAt
+		return nil
+	}
+	return ErrNotFound
+}
+
+func (s *MemoryStore) DeleteLicenseLevel(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, l := range s.licenseLevels {
+		if l.ID == id {
+			s.licenseLevels = append(s.licenseLevels[:i], s.licenseLevels[i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (s *MemoryStore) BindDevice(_ context.Context, cdkID int64, deviceID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.cdkByOrder[cdkID]
+	if !ok {
+		return false, ErrNotFound
+	}
+	if rec.Revoked {
+		return false, ErrRevoked
+	}
+	for i := range s.activations {
+		if s.activations[i].CDKID == cdkID && s.activations[i].DeviceID == deviceID {
+			now := time.Now()
+			s.activations[i].LastSeenAt = &now
+			return false, nil
+		}
+	}
+	count := 0
+	for _, a := range s.activations {
+		if a.CDKID == cdkID {
+			count++
+		}
+	}
+	if count >= rec.MaxUses {
+		return false, ErrLimitExceeded
+	}
+	s.nextID++
+	now := time.Now()
+	s.activations = append(s.activations, Activation{
+		ID: s.nextID, CDKID: cdkID, DeviceID: deviceID,
+		ActivatedAt: now, LastSeenAt: &now,
+	})
+	return true, nil
+}
+
+func (s *MemoryStore) GetActivation(_ context.Context, cdkID int64, deviceID string) (*Activation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.activations {
+		if a.CDKID == cdkID && a.DeviceID == deviceID {
+			cp := s.activationWithMeta(a)
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (s *MemoryStore) ListActivationsByCDK(_ context.Context, cdkID int64) ([]Activation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Activation{}
+	for _, a := range s.activations {
+		if a.CDKID == cdkID {
+			out = append(out, s.activationWithMeta(a))
+		}
+	}
+	return out, nil
+}
+
+func (s *MemoryStore) UnbindActivation(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, a := range s.activations {
+		if a.ID == id {
+			s.activations = append(s.activations[:i], s.activations[i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (s *MemoryStore) activationWithMeta(a Activation) Activation {
+	if rec, ok := s.cdkByOrder[a.CDKID]; ok {
+		a.Code = rec.Code
+		a.LicenseLevel = rec.LicenseLevel
+		if order, ok := s.orderByID[rec.OrderID]; ok {
+			a.AppSlug = order.AppSlug
+		}
+	}
+	return a
+}
+
+func cloneLicenseLevel(l LicenseLevel) LicenseLevel {
+	l.Features = cloneStrings(l.Features)
+	return l
+}
+
+func cloneStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
 }
 
 func cloneApp(a App) App {

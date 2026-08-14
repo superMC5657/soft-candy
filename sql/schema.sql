@@ -12,8 +12,13 @@ CREATE TABLE IF NOT EXISTS apps (
     accent       TEXT NOT NULL DEFAULT '#0071E3',
     download_url TEXT NOT NULL DEFAULT '',
     on_sale      BOOLEAN NOT NULL DEFAULT TRUE,
+    activation_limit     INT NOT NULL DEFAULT 2,
+    default_license_level TEXT NOT NULL DEFAULT 'pro',
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 2;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS default_license_level TEXT NOT NULL DEFAULT 'pro';
 
 CREATE TABLE IF NOT EXISTS app_features (
     id       BIGSERIAL PRIMARY KEY,
@@ -42,10 +47,41 @@ CREATE TABLE IF NOT EXISTS cdks (
     code        TEXT UNIQUE NOT NULL,
     order_id    BIGINT NOT NULL REFERENCES orders(id),
     app_id      BIGINT NOT NULL REFERENCES apps(id),
+    license_level TEXT NOT NULL DEFAULT 'pro',
     max_devices INT NOT NULL DEFAULT 2, -- 共识：1 CDK = 2 台设备
     revoked     BOOLEAN NOT NULL DEFAULT FALSE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE cdks ADD COLUMN IF NOT EXISTS license_level TEXT NOT NULL DEFAULT 'pro';
+
+CREATE TABLE IF NOT EXISTS app_license_levels (
+    id          BIGSERIAL PRIMARY KEY,
+    app_id      BIGINT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    label       TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    public_key  TEXT NOT NULL,
+    private_key TEXT NOT NULL,
+    features    TEXT NOT NULL DEFAULT '',
+    enabled     BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (app_id, name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_license_levels_app ON app_license_levels(app_id);
+
+CREATE TABLE IF NOT EXISTS activations (
+    id          BIGSERIAL PRIMARY KEY,
+    cdk_id      BIGINT NOT NULL REFERENCES cdks(id) ON DELETE CASCADE,
+    device_id   TEXT NOT NULL,
+    activated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at TIMESTAMPTZ,
+    UNIQUE (cdk_id, device_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_activations_device ON activations(device_id);
+CREATE INDEX IF NOT EXISTS idx_activations_cdk ON activations(cdk_id);
 
 CREATE TABLE IF NOT EXISTS app_versions (
     id           BIGSERIAL PRIMARY KEY,

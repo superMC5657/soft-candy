@@ -73,7 +73,8 @@ const status = computed(() => (order.value === 'NOT_FOUND' ? 'not-found' : order
         <CdkDisplay :cdk="order.cdk" />
         <p class="desc">激活码已发送至 {{ order.email }}</p>
         <ul class="notes">
-          <li>每个激活码可激活 2 台设备</li>
+          <li>授权等级：{{ order.licenseLevel || 'pro' }}</li>
+          <li>每个激活码最多可激活 {{ order.activationLimit || 2 }} 台设备</li>
           <li>请妥善保管激活码；遗失可凭邮箱 + 订单号联系我们找回</li>
         </ul>
         <p class="order-no">订单号：{{ order.orderNo }}</p>

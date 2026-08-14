@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -37,6 +38,15 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 
 			authed.GET("/apps/:slug/versions", s.adminListVersions)
 			authed.POST("/apps/:slug/versions", s.adminPublishVersion)
+
+			authed.GET("/apps/:slug/license-levels", s.adminListLicenseLevels)
+			authed.POST("/apps/:slug/license-levels", s.adminCreateLicenseLevel)
+			authed.POST("/apps/:slug/license-levels/generate", s.adminGenerateLicenseLevel)
+			authed.PUT("/license-levels/:id", s.adminUpdateLicenseLevel)
+			authed.DELETE("/license-levels/:id", s.adminDeleteLicenseLevel)
+			authed.POST("/license-keypairs/validate", s.adminValidateKeyPair)
+			authed.GET("/apps/:slug/activations", s.adminListActivations)
+			authed.POST("/apps/:slug/activations/:id/unbind", s.adminUnbindActivation)
 		}
 	}
 }
@@ -99,16 +109,18 @@ func (s *Server) adminListApps(c *gin.Context) {
 var slugRe = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
 
 type adminAppReq struct {
-	Slug        string          `json:"slug"`
-	Name        string          `json:"name"`
-	Category    string          `json:"category"`
-	Tagline     string          `json:"tagline"`
-	Description string          `json:"description"`
-	Price       float64         `json:"price"`
-	Accent      string          `json:"accent"`
-	DownloadURL string          `json:"downloadUrl"`
-	OnSale      bool            `json:"onSale"`
-	Features    []store.Feature `json:"features"`
+	Slug                string          `json:"slug"`
+	Name                string          `json:"name"`
+	Category            string          `json:"category"`
+	Tagline             string          `json:"tagline"`
+	Description         string          `json:"description"`
+	Price               float64         `json:"price"`
+	Accent              string          `json:"accent"`
+	DownloadURL         string          `json:"downloadUrl"`
+	OnSale              bool            `json:"onSale"`
+	ActivationLimit     int             `json:"activationLimit"`
+	DefaultLicenseLevel string          `json:"defaultLicenseLevel"`
+	Features            []store.Feature `json:"features"`
 }
 
 func (a *adminAppReq) validate() (code, message string) {
@@ -121,6 +133,15 @@ func (a *adminAppReq) validate() (code, message string) {
 	if a.Price <= 0 {
 		return "INVALID_APP", "价格必须大于 0"
 	}
+	if a.ActivationLimit == 0 {
+		a.ActivationLimit = 2
+	}
+	if a.ActivationLimit <= 0 || a.ActivationLimit > 100 {
+		return "INVALID_ACTIVATION_LIMIT", "单个激活码可用次数应为 1-100"
+	}
+	if strings.TrimSpace(a.DefaultLicenseLevel) == "" {
+		a.DefaultLicenseLevel = "pro"
+	}
 	return "", ""
 }
 
@@ -128,13 +149,20 @@ func (a *adminAppReq) toStoreApp() *store.App {
 	app := &store.App{
 		Slug: a.Slug, Name: a.Name, Category: a.Category, Tagline: a.Tagline,
 		Description: a.Description, Price: a.Price, Accent: a.Accent,
-		DownloadURL: a.DownloadURL, OnSale: a.OnSale, Features: a.Features,
+		DownloadURL: a.DownloadURL, OnSale: a.OnSale, ActivationLimit: a.ActivationLimit,
+		DefaultLicenseLevel: a.DefaultLicenseLevel, Features: a.Features,
 	}
 	if app.Accent == "" {
 		app.Accent = "#0071E3"
 	}
 	if app.Features == nil {
 		app.Features = []store.Feature{}
+	}
+	if app.ActivationLimit <= 0 {
+		app.ActivationLimit = 2
+	}
+	if app.DefaultLicenseLevel == "" {
+		app.DefaultLicenseLevel = "pro"
 	}
 	return app
 }
@@ -230,14 +258,22 @@ func (s *Server) adminReissueCDK(c *gin.Context) {
 		s.serverError(c, err)
 		return
 	}
-	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code); err != nil {
+	maxUses := order.ActivationLimit
+	if maxUses <= 0 {
+		maxUses = 2
+	}
+	level := order.LicenseLevel
+	if level == "" {
+		level = "pro"
+	}
+	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code, level, maxUses); err != nil {
 		s.serverError(c, err)
 		return
 	}
 
 	subject := "【软糖铺】" + order.AppName + " 补发激活码"
-	body := "为你补发 " + order.AppName + " 的激活码（原激活码已作废）：\n\n激活码：" + code +
-		"\n订单号：" + order.OrderNo + "\n\n每个激活码可激活 2 台设备。"
+	body := fmt.Sprintf("为你补发 %s 的激活码（原激活码已作废）：\n\n激活码：%s\n授权等级：%s\n订单号：%s\n\n每个激活码最多可激活 %d 台设备。",
+		order.AppName, code, level, order.OrderNo, maxUses)
 	if err := s.Mail.Send(ctx, order.Email, subject, body); err != nil {
 		log.Printf("[admin] 补发邮件发送失败 orderNo=%s: %v", orderNo, err)
 	}
