@@ -270,6 +270,8 @@ func (s *Server) adminListActivations(c *gin.Context) {
 			"licenseLevel": cdkRecord.LicenseLevel,
 			"maxUses":      cdkRecord.MaxUses,
 			"revoked":      cdkRecord.Revoked,
+			"revokedAt":    cdkRecord.RevokedAt,
+			"revokeReason": cdkRecord.RevokeReason, // refund=退款拉黑 / replace=补发换码
 			"orderStatus":  cdkRecord.OrderStatus,
 			"email":        cdkRecord.Email, // 购买邮箱，便于客服核对
 			"used":         len(activations),

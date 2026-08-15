@@ -223,12 +223,12 @@ func (s *PostgresStore) CreateCDK(ctx context.Context, orderID, appID int64, cod
 func (s *PostgresStore) GetCDKByCode(ctx context.Context, code string) (*CDK, error) {
 	var c CDK
 	err := s.pool.QueryRow(ctx, `
-		SELECT c.id, c.code, c.app_id, a.slug, c.license_level, c.max_devices, c.revoked, o.status, o.email
+		SELECT c.id, c.code, c.app_id, a.slug, c.license_level, c.max_devices, c.revoked, c.revoked_at, c.revoke_reason, o.status, o.email
 		FROM cdks c
 		JOIN apps a ON a.id = c.app_id
 		JOIN orders o ON o.id = c.order_id
 		WHERE c.code = $1`, code,
-	).Scan(&c.ID, &c.Code, &c.AppID, &c.AppSlug, &c.LicenseLevel, &c.MaxUses, &c.Revoked, &c.OrderStatus, &c.Email)
+	).Scan(&c.ID, &c.Code, &c.AppID, &c.AppSlug, &c.LicenseLevel, &c.MaxUses, &c.Revoked, &c.RevokedAt, &c.RevokeReason, &c.OrderStatus, &c.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -350,8 +350,10 @@ func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order,
 	return orders, total, rows.Err()
 }
 
-func (s *PostgresStore) RevokeCDKsByOrder(ctx context.Context, orderID int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE cdks SET revoked = TRUE WHERE order_id = $1`, orderID)
+func (s *PostgresStore) RevokeCDKsByOrder(ctx context.Context, orderID int64, reason string) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE cdks SET revoked = TRUE, revoke_reason = $2, revoked_at = now() WHERE order_id = $1`,
+		orderID, reason)
 	return err
 }
 

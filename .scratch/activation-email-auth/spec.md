@@ -22,6 +22,7 @@
 - 管理后台 `GET /api/v1/admin/apps/:slug/activations` 的 cdk 信息带出订单邮箱，便于客服核对
 - 测试覆盖：邮箱匹配激活成功且 claims 内嵌邮箱 / 不匹配 403 / 大小写与空格规范化匹配 / 重复激活强制校验 / 第二台设备超限 / verify 匹配与不匹配 / 旧令牌拒绝 / deactivate 邮箱不匹配 403 / 正确双凭证解绑成功 / 解绑后重新激活 / 幂等重复解绑 / 解绑释放次数后新设备可激活
 - 客户端接入文档 `docs/client-license.md`（激活 / 验证 / 注销激活纯接口文档，含错误码表、离线验签与接入流程）
+- **退款拉黑**：退款后激活码进入黑名单——`cdks` 表新增 `revoked_at`（拉黑时间）+ `revoke_reason`（`refund`=退款拉黑 / `replace`=补发换码，schema.sql 幂等 ALTER 迁移）；管理后台 activations 展示黑名单信息；被拉黑激活码激活被拒（`422 CDK_UNAVAILABLE`）、已激活设备在线续验被拒（`401 CDK_REVOKED`）；黑名单不可解除（用户确认）；测试覆盖退款拉黑/补发换码/拦截行为
 - `docs/api.md` 4.2 / 4.3 / 4.4 节同步更新
 
 ## 未完成

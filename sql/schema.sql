@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS cdks (
 );
 
 ALTER TABLE cdks ADD COLUMN IF NOT EXISTS license_level TEXT NOT NULL DEFAULT 'pro';
+-- 激活码黑名单信息：revoked_at 拉黑时间，revoke_reason 拉黑原因（refund=退款 / replace=补发换码）
+ALTER TABLE cdks ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+ALTER TABLE cdks ADD COLUMN IF NOT EXISTS revoke_reason TEXT;
 
 CREATE TABLE IF NOT EXISTS app_license_levels (
     id          BIGSERIAL PRIMARY KEY,

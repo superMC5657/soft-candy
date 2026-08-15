@@ -79,6 +79,8 @@ type CDK struct {
 	LicenseLevel string
 	MaxUses      int
 	Revoked      bool
+	RevokedAt    *time.Time // 拉黑时间（退款/补发作废时写入）
+	RevokeReason string     // 拉黑原因：refund（退款）/ replace（补发换码）
 	OrderStatus  string
 	Email        string // 购买邮箱，来自所属订单，激活时用于双凭证校验
 }
@@ -134,7 +136,9 @@ type Store interface {
 	CreateApp(ctx context.Context, app *App) error
 	UpdateApp(ctx context.Context, app *App) error // 按 slug 更新（含上下架）并整体替换 features
 	ListOrders(ctx context.Context, f OrderFilter) ([]Order, int, error)
-	RevokeCDKsByOrder(ctx context.Context, orderID int64) error
+	// RevokeCDKsByOrder 作废订单下所有激活码并记录原因：
+	// reason=refund（退款拉黑）或 replace（补发换码，原码作废）
+	RevokeCDKsByOrder(ctx context.Context, orderID int64, reason string) error
 	MarkOrderRefunded(ctx context.Context, orderNo string) error
 
 	// 版本分发（共识第 4 节）

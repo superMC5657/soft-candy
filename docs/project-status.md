@@ -110,6 +110,7 @@
 - **续验**（`POST /api/v1/apps/:slug/verify`）：请求新增必填 `email`，须与 JWT 内 `email` claim 一致；旧版无邮箱令牌一律拒绝，需用购买邮箱重新激活
 - **JWT**：`Claims` 新增 `email`（规范化小写），Ed25519 签名防篡改，离线验签可读
 - **admin**：`/admin/apps/:slug/activations` 的 cdk 信息带出订单邮箱，便于客服核对
+- **退款拉黑**：退款/补发作废时记录拉黑时间与原因（`revoked_at` / `revoke_reason`，`refund`=退款拉黑 / `replace`=补发换码）；管理后台 activations 展示黑名单信息；被拉黑激活码激活被拒（`422 CDK_UNAVAILABLE`）、续验被拒（`401 CDK_REVOKED`）；黑名单不可解除
 - **注销激活**（`POST /api/v1/apps/:slug/deactivate`，双凭证扩展）：客户端提交 `code + deviceId + email`，邮箱匹配后解绑设备并释放可用次数；幂等返回 `200 { "unbound": true }`；解绑后该设备旧令牌在线续验被拒（`401 DEVICE_NOT_ACTIVATED`）
 - **客户端接口文档**：`docs/client-license.md`（激活 / 验证 / 注销激活的请求、响应、错误码表、离线验签与接入流程，面向各 wails 应用）
 - **决策**：不支持激活码转赠（用户确认可接受）；存量已激活设备需重新激活一次（客户端升级时引导）

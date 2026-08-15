@@ -254,7 +254,7 @@ func (s *Server) adminReissueCDK(c *gin.Context) {
 		s.serverError(c, err)
 		return
 	}
-	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID); err != nil {
+	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID, "replace"); err != nil { // 补发：原码作废换新码
 		s.serverError(c, err)
 		return
 	}
@@ -305,7 +305,7 @@ func (s *Server) adminRefund(c *gin.Context) {
 		s.apiError(c, http.StatusBadGateway, "REFUND_FAILED", "渠道退款失败，未变更订单状态："+err.Error())
 		return
 	}
-	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID); err != nil {
+	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID, "refund"); err != nil { // 退款：激活码拉黑
 		s.serverError(c, err)
 		return
 	}

@@ -31,6 +31,8 @@ type memoryCDK struct {
 	LicenseLevel string
 	MaxUses      int
 	Revoked      bool
+	RevokedAt    *time.Time
+	RevokeReason string
 }
 
 func NewMemoryStore() *MemoryStore {
@@ -165,11 +167,14 @@ func (s *MemoryStore) ListOrders(_ context.Context, f OrderFilter) ([]Order, int
 	return filtered[offset:end], total, nil
 }
 
-func (s *MemoryStore) RevokeCDKsByOrder(_ context.Context, orderID int64) error {
+func (s *MemoryStore) RevokeCDKsByOrder(_ context.Context, orderID int64, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rec, ok := s.cdkByOrder[orderID]; ok {
+		now := time.Now()
 		rec.Revoked = true
+		rec.RevokedAt = &now
+		rec.RevokeReason = reason
 	}
 	return nil
 }
@@ -324,9 +329,8 @@ func (s *MemoryStore) CreateCDK(_ context.Context, orderID, appID int64, code, l
 	if rec, ok := s.cdkByOrder[orderID]; ok && !rec.Revoked {
 		return ErrDuplicateCDK
 	}
-	if old, ok := s.cdkByOrder[orderID]; ok {
-		delete(s.cdkByCode, old.Code)
-	}
+	// 与 Postgres 语义一致：补发换码时旧码记录保留（revoked=true，仍可按 code 查询黑名单信息），
+	// cdkByOrder 仅指向该订单当前有效的新码。
 	rec := &memoryCDK{
 		OrderID: orderID, Code: code, AppID: appID,
 		LicenseLevel: licenseLevel, MaxUses: maxUses,
@@ -368,6 +372,8 @@ func (s *MemoryStore) GetCDKByCode(_ context.Context, code string) (*CDK, error)
 		LicenseLevel: rec.LicenseLevel,
 		MaxUses:      rec.MaxUses,
 		Revoked:      rec.Revoked,
+		RevokedAt:    rec.RevokedAt,
+		RevokeReason: rec.RevokeReason,
 		OrderStatus:  order.Status,
 		Email:        order.Email,
 	}, nil
