@@ -223,12 +223,12 @@ func (s *PostgresStore) CreateCDK(ctx context.Context, orderID, appID int64, cod
 func (s *PostgresStore) GetCDKByCode(ctx context.Context, code string) (*CDK, error) {
 	var c CDK
 	err := s.pool.QueryRow(ctx, `
-		SELECT c.id, c.code, c.app_id, a.slug, c.license_level, c.max_devices, c.revoked, o.status
+		SELECT c.id, c.code, c.app_id, a.slug, c.license_level, c.max_devices, c.revoked, o.status, o.email
 		FROM cdks c
 		JOIN apps a ON a.id = c.app_id
 		JOIN orders o ON o.id = c.order_id
 		WHERE c.code = $1`, code,
-	).Scan(&c.ID, &c.Code, &c.AppID, &c.AppSlug, &c.LicenseLevel, &c.MaxUses, &c.Revoked, &c.OrderStatus)
+	).Scan(&c.ID, &c.Code, &c.AppID, &c.AppSlug, &c.LicenseLevel, &c.MaxUses, &c.Revoked, &c.OrderStatus, &c.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -629,6 +629,18 @@ func (s *PostgresStore) ListActivationsByCDK(ctx context.Context, cdkID int64) (
 
 func (s *PostgresStore) UnbindActivation(ctx context.Context, id int64) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM activations WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *PostgresStore) UnbindDevice(ctx context.Context, cdkID int64, deviceID string) error {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM activations WHERE cdk_id = $1 AND device_id = $2`, cdkID, deviceID)
 	if err != nil {
 		return err
 	}

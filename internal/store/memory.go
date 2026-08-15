@@ -369,6 +369,7 @@ func (s *MemoryStore) GetCDKByCode(_ context.Context, code string) (*CDK, error)
 		MaxUses:      rec.MaxUses,
 		Revoked:      rec.Revoked,
 		OrderStatus:  order.Status,
+		Email:        order.Email,
 	}, nil
 }
 
@@ -530,6 +531,18 @@ func (s *MemoryStore) UnbindActivation(_ context.Context, id int64) error {
 	defer s.mu.Unlock()
 	for i, a := range s.activations {
 		if a.ID == id {
+			s.activations = append(s.activations[:i], s.activations[i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (s *MemoryStore) UnbindDevice(_ context.Context, cdkID int64, deviceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, a := range s.activations {
+		if a.CDKID == cdkID && a.DeviceID == deviceID {
 			s.activations = append(s.activations[:i], s.activations[i+1:]...)
 			return nil
 		}

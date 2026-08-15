@@ -1,0 +1,30 @@
+# 激活码 + 邮箱双凭证鉴权 ✅
+
+> 状态：已实现
+> 更新日期：2026-08-16
+
+## 需求
+
+当前产品激活码鉴权只校验激活码本身（`code + deviceId`），激活码一旦泄露或转卖，拿到 code 的人即可绑定新设备激活，无法区分持有者是否为购买者。需要把订单购买邮箱（`orders.email`）拉进鉴权：
+
+- **激活**：客户端提交 `code + deviceId + email`，邮箱必须与激活码所属订单的购买邮箱一致，否则拒绝；
+- **续验**：客户端提交 `deviceId + license + email`，令牌内邮箱必须与请求邮箱一致；旧版无邮箱令牌一律拒绝；
+- 所有激活一律强制邮箱校验（含已绑定设备的重复激活）；
+- 不支持激活码转赠（用户已确认可接受）。
+
+## 已完成
+
+- `CDK` 结构体新增 `Email` 字段；`GetCDKByCode`（Postgres + Memory）JOIN orders 带出 `o.email`，无需建表/迁移
+- 激活接口 `POST /api/v1/apps/:slug/activate`：`email` 必填，邮箱格式校验（复用 `emailRe`），与订单购买邮箱大小写不敏感匹配，不匹配返回 `403 EMAIL_MISMATCH`「激活码与邮箱不匹配」
+- 续验接口 `POST /api/v1/apps/:slug/verify`：`email` 必填，`claims.Email` 非空且与请求邮箱一致（`strings.EqualFold`），否则 `403 EMAIL_MISMATCH`
+- Ed25519 JWT `Claims` 新增 `Email` 字段（规范化小写写入），`signLicense` 签发时携带
+- 注销激活 `POST /api/v1/apps/:slug/deactivate`：客户端提交 `code + deviceId + email`，邮箱与订单购买邮箱匹配后解绑设备并释放可用次数；幂等返回 `200 { "unbound": true }`；解绑后该设备旧令牌在线续验被拒（`401 DEVICE_NOT_ACTIVATED`）
+- 管理后台 `GET /api/v1/admin/apps/:slug/activations` 的 cdk 信息带出订单邮箱，便于客服核对
+- 测试覆盖：邮箱匹配激活成功且 claims 内嵌邮箱 / 不匹配 403 / 大小写与空格规范化匹配 / 重复激活强制校验 / 第二台设备超限 / verify 匹配与不匹配 / 旧令牌拒绝 / deactivate 邮箱不匹配 403 / 正确双凭证解绑成功 / 解绑后重新激活 / 幂等重复解绑 / 解绑释放次数后新设备可激活
+- 客户端接入文档 `docs/client-license.md`（激活 / 验证 / 注销激活纯接口文档，含错误码表、离线验签与接入流程）
+- `docs/api.md` 4.2 / 4.3 / 4.4 节同步更新
+
+## 未完成
+
+- 客户端应用需升级：激活与续验请求带上购买邮箱，注销激活调用 `POST /apps/:slug/deactivate`（提交 code + deviceId + email）；旧令牌首次续验会被拒绝，用户需用购买邮箱重新激活一次（服务端无需迁移数据）
+- 存量已激活设备无感迁移不适用（按用户决策采用最严格模式，所有激活一律强制邮箱）

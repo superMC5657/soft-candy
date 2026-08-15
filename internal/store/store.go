@@ -80,6 +80,7 @@ type CDK struct {
 	MaxUses      int
 	Revoked      bool
 	OrderStatus  string
+	Email        string // 购买邮箱，来自所属订单，激活时用于双凭证校验
 }
 
 type Activation struct {
@@ -152,4 +153,6 @@ type Store interface {
 	GetActivation(ctx context.Context, cdkID int64, deviceID string) (*Activation, error)
 	ListActivationsByCDK(ctx context.Context, cdkID int64) ([]Activation, error)
 	UnbindActivation(ctx context.Context, id int64) error
+	// UnbindDevice 按激活码+设备解绑（客户端 deactivate），不存在返回 ErrNotFound
+	UnbindDevice(ctx context.Context, cdkID int64, deviceID string) error
 }

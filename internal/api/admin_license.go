@@ -271,6 +271,7 @@ func (s *Server) adminListActivations(c *gin.Context) {
 			"maxUses":      cdkRecord.MaxUses,
 			"revoked":      cdkRecord.Revoked,
 			"orderStatus":  cdkRecord.OrderStatus,
+			"email":        cdkRecord.Email, // 购买邮箱，便于客服核对
 			"used":         len(activations),
 		},
 		"activations": activations,

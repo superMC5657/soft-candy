@@ -56,6 +56,7 @@ func (s *Server) Register(r *gin.Engine) {
 		v1.GET("/apps/:slug/latest", s.getLatestVersion) // 客户端检查更新（共识第 4 节）
 		v1.POST("/apps/:slug/activate", s.activateLicense)
 		v1.POST("/apps/:slug/verify", s.verifyLicense)
+		v1.POST("/apps/:slug/deactivate", s.deactivateLicense)
 		v1.POST("/apps/:slug/analytics", s.receiveAnalytics)
 		v1.POST("/orders", s.createOrder)
 		v1.GET("/orders/:orderNo", s.getOrder)

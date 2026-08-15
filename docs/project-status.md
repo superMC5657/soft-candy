@@ -11,6 +11,7 @@
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
 | `docs/tracking-design.md` | 应用埋点上报与解析设计（已实现最小接收版本；完整解析/落库未实现） |
+| `docs/client-license.md` | 客户端授权接口文档（激活 / 验证 / 注销激活，给各 wails 应用接入用） |
 | `docs/api.md` | API 契约（订单、支付、产品、管理后台、检查更新） |
 | `docs/授权后端-Go多应用多Key方案.md` | 激活系统架构（每应用独立 Ed25519 keypair，已确认；实现待启动） |
 | `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
@@ -29,7 +30,7 @@
 | 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源；OSS 直传上传待做 |
 | 邮件送达 CDK | 🟡 通道完成 | SMTP 抽象层就绪，当前为 console 打印，未接真实邮箱 |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
-| 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数 |
+| 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权 |
 | 应用埋点接收接口（预留） | ✅ 基础版完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；解析/落库未做 |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
@@ -100,7 +101,19 @@
 - `POST /api/v1/apps/:slug/analytics`：统一接收应用埋点，按 appSlug 分发到 `internal/analytics` 注册表
 - 组件接口 `analytics.Component`：后续新应用只需注册自定义解析组件，无需改路由
 - image-viewer 小组件：按现有会话统计负载解析，当前只打印日志，不落库
-- 契约与错误码见 `docs/api.md` 第 4.4 节
+- 契约与错误码见 `docs/api.md` 第 4.5 节
+
+### 2.8 激活码 + 邮箱双凭证鉴权
+
+- **背景**：原激活鉴权只认激活码本身，泄露/转卖后无法区分持有者是否为购买者；购买邮箱本就存在于 `orders.email`，数据链路现成
+- **激活**（`POST /api/v1/apps/:slug/activate`）：请求新增必填 `email`，须与激活码所属订单购买邮箱一致（大小写不敏感），不匹配返回 `403 EMAIL_MISMATCH`；所有激活一律强制（含已绑定设备重复激活）
+- **续验**（`POST /api/v1/apps/:slug/verify`）：请求新增必填 `email`，须与 JWT 内 `email` claim 一致；旧版无邮箱令牌一律拒绝，需用购买邮箱重新激活
+- **JWT**：`Claims` 新增 `email`（规范化小写），Ed25519 签名防篡改，离线验签可读
+- **admin**：`/admin/apps/:slug/activations` 的 cdk 信息带出订单邮箱，便于客服核对
+- **注销激活**（`POST /api/v1/apps/:slug/deactivate`，双凭证扩展）：客户端提交 `code + deviceId + email`，邮箱匹配后解绑设备并释放可用次数；幂等返回 `200 { "unbound": true }`；解绑后该设备旧令牌在线续验被拒（`401 DEVICE_NOT_ACTIVATED`）
+- **客户端接口文档**：`docs/client-license.md`（激活 / 验证 / 注销激活的请求、响应、错误码表、离线验签与接入流程，面向各 wails 应用）
+- **决策**：不支持激活码转赠（用户确认可接受）；存量已激活设备需重新激活一次（客户端升级时引导）
+- 需求与过程记录见 `.scratch/activation-email-auth/spec.md`；测试覆盖见 `internal/api/license_test.go`
 
 ## 3. 当前本地运行方式
 
@@ -164,8 +177,8 @@ go build -o .dev/backend.exe .
 | 事项 | 说明 |
 |---|---|
 | 应用公钥 | 管理后台生成/录入后，把对应等级公钥编译进各 wails 产品客户端 |
-| 客户端激活请求 | 客户端提交 `code + deviceId + level` 到 `POST /api/v1/apps/{slug}/activate` |
-| 客户端续验 | 本地保存 JWT，周期调用 `POST /api/v1/apps/{slug}/verify`；宽限期由客户端按 `exp` 自行实现 |
+| 客户端激活请求 | 客户端提交 `code + deviceId + level + email` 到 `POST /api/v1/apps/{slug}/activate`；`email` 必须为购买邮箱 |
+| 客户端续验 | 本地保存 JWT，周期调用 `POST /api/v1/apps/{slug}/verify`（带 `email`）；宽限期由客户端按 `exp` 自行实现。旧令牌（无 email claim）首次续验会被拒绝，需用购买邮箱重新激活 |
 | 客户端接入 | 各 wails 产品内实现激活窗口与授权校验模块 |
 
 ### 4.2 第三方服务真实接入

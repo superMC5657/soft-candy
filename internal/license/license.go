@@ -30,6 +30,7 @@ type Claims struct {
 	Level      string   `json:"level"`
 	LevelLabel string   `json:"levelLabel"`
 	DeviceID   string   `json:"deviceId"`
+	Email      string   `json:"email"` // 购买邮箱（规范化小写），激活与续验的双凭证之一
 	Features   []string `json:"features"`
 	IssuedAt   int64    `json:"iat"`
 	ExpiresAt  int64    `json:"exp"`

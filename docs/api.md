@@ -143,10 +143,11 @@ GitHub Release 外链与 OSS+CDN 下载地址。
 请求：
 
 ```json
-{ "code": "SDX4-K9TP-2M7Q-W3HZ", "deviceId": "machine-hash-00000001", "level": "pro" }
+{ "code": "SDX4-K9TP-2M7Q-W3HZ", "deviceId": "machine-hash-00000001", "level": "pro", "email": "buyer@example.com" }
 ```
 
-`level` 可省略，省略时使用激活码所属等级。成功 `200` 返回 Ed25519 签名的 JWT：
+`level` 可省略，省略时使用激活码所属等级。`email` 必填，须与激活码所属订单的购买邮箱一致
+（大小写不敏感）；不匹配返回 `403 EMAIL_MISMATCH`。成功 `200` 返回 Ed25519 签名的 JWT：
 
 ```json
 {
@@ -159,7 +160,7 @@ GitHub Release 外链与 OSS+CDN 下载地址。
 }
 ```
 
-JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/features/iat/exp`，由对应应用对应等级的 Ed25519 私钥签名。
+JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/iat/exp`，由对应应用对应等级的 Ed25519 私钥签名。`email` 为购买邮箱（规范化小写），激活与续验的双凭证之一。
 
 ## 4.3 客户端在线续验
 
@@ -168,10 +169,10 @@ JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/features/iat/exp
 请求：
 
 ```json
-{ "deviceId": "machine-hash-00000001", "license": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9..." }
+{ "deviceId": "machine-hash-00000001", "license": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9...", "email": "buyer@example.com" }
 ```
 
-成功 `200`：
+`email` 必填，须与令牌内 `email` claim 一致（大小写不敏感）；令牌未绑定邮箱或邮箱不匹配返回 `403 EMAIL_MISMATCH`（旧版无邮箱令牌需重新激活）。成功 `200`：
 
 ```json
 { "valid": true, "license": "新令牌", "expiresAt": "2026-09-14T12:00:00+08:00" }
@@ -179,7 +180,27 @@ JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/features/iat/exp
 
 服务端会用应用公钥验签，并确认激活码有效且该设备仍绑定；通过后签发新令牌延长离线宽限期。
 
-## 4.4 应用埋点上报（预留）
+## 4.4 客户端注销激活
+
+`POST /api/v1/apps/{slug}/deactivate`
+
+请求：
+
+```json
+{ "code": "SDX4-K9TP-2M7Q-W3HZ", "deviceId": "machine-hash-00000001", "email": "buyer@example.com" }
+```
+
+`email` 必填，须与激活码所属订单的购买邮箱一致（大小写不敏感），不匹配返回 `403 EMAIL_MISMATCH`。
+成功 `200`：
+
+```json
+{ "unbound": true }
+```
+
+服务端解绑该设备并释放一个可用次数，之后该设备的旧令牌在线续验将被拒绝（`401 DEVICE_NOT_ACTIVATED`）。
+接口幂等：设备已解绑时同样返回 `200 { "unbound": true }`，便于客户端网络重试。
+
+## 4.5 应用埋点上报（预留）
 
 `POST /api/v1/apps/{slug}/analytics`
 

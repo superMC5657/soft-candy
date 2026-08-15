@@ -19,11 +19,19 @@ type activateLicenseReq struct {
 	Code     string `json:"code"`
 	DeviceID string `json:"deviceId"`
 	Level    string `json:"level,omitempty"`
+	Email    string `json:"email"`
 }
 
 type verifyLicenseReq struct {
 	DeviceID string `json:"deviceId"`
 	License  string `json:"license"`
+	Email    string `json:"email"`
+}
+
+type deactivateLicenseReq struct {
+	Code     string `json:"code"`
+	DeviceID string `json:"deviceId"`
+	Email    string `json:"email"`
 }
 
 // activateLicense 提交激活码与机器码，校验归属、等级与可用次数后签发 Ed25519 JWT。
@@ -43,6 +51,11 @@ func (s *Server) activateLicense(c *gin.Context) {
 	deviceID := strings.TrimSpace(req.DeviceID)
 	if len(deviceID) < 8 || len(deviceID) > 128 {
 		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DEVICE_ID", "机器码长度应为 8-128 位")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if !emailRe.MatchString(email) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
 		return
 	}
 
@@ -87,6 +100,12 @@ func (s *Server) activateLicense(c *gin.Context) {
 		return
 	}
 
+	// 双凭证鉴权：激活码必须与订单购买邮箱匹配（所有激活一律强制）。
+	if email != strings.ToLower(strings.TrimSpace(cdkRecord.Email)) {
+		s.apiError(c, http.StatusForbidden, "EMAIL_MISMATCH", "激活码与邮箱不匹配")
+		return
+	}
+
 	_, err = s.Store.BindDevice(ctx, cdkRecord.ID, deviceID)
 	if errors.Is(err, store.ErrLimitExceeded) {
 		s.apiError(c, http.StatusForbidden, "LIMIT_EXCEEDED", "该激活码已达到可用次数上限")
@@ -101,7 +120,7 @@ func (s *Server) activateLicense(c *gin.Context) {
 		return
 	}
 
-	token, expiresAt, err := s.signLicense(cdkRecord, level, deviceID)
+	token, expiresAt, err := s.signLicense(cdkRecord, level, deviceID, email)
 	if err != nil {
 		s.serverError(c, err)
 		return
@@ -129,6 +148,11 @@ func (s *Server) verifyLicense(c *gin.Context) {
 		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DEVICE_ID", "机器码长度应为 8-128 位")
 		return
 	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if !emailRe.MatchString(email) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
+		return
+	}
 
 	claims, err := license.Parse(req.License)
 	if err != nil {
@@ -137,6 +161,11 @@ func (s *Server) verifyLicense(c *gin.Context) {
 	}
 	if claims.AppSlug != c.Param("slug") || claims.DeviceID != deviceID {
 		s.apiError(c, http.StatusUnprocessableEntity, "LICENSE_MISMATCH", "授权令牌与当前设备或应用不匹配")
+		return
+	}
+	// 双凭证鉴权：令牌内邮箱必须与请求邮箱一致；旧令牌（无邮箱）一律拒绝。
+	if claims.Email == "" || !strings.EqualFold(claims.Email, email) {
+		s.apiError(c, http.StatusForbidden, "EMAIL_MISMATCH", "授权令牌未绑定邮箱或与邮箱不匹配，请重新激活")
 		return
 	}
 
@@ -178,7 +207,7 @@ func (s *Server) verifyLicense(c *gin.Context) {
 	}
 
 	// 在线续验成功后签发新令牌，顺带延长离线宽限期。
-	token, expiresAt, err := s.signLicense(cdkRecord, level, deviceID)
+	token, expiresAt, err := s.signLicense(cdkRecord, level, deviceID, email)
 	if err != nil {
 		s.serverError(c, err)
 		return
@@ -190,7 +219,65 @@ func (s *Server) verifyLicense(c *gin.Context) {
 	})
 }
 
-func (s *Server) signLicense(cdkRecord *store.CDK, level *store.LicenseLevel, deviceID string) (string, time.Time, error) {
+// deactivateLicense 客户端主动注销激活：双凭证校验（激活码 + 购买邮箱）后解绑设备，释放一个可用次数。
+// 幂等：该设备已解绑时同样返回成功，便于客户端网络重试。
+// POST /api/v1/apps/:slug/deactivate
+func (s *Server) deactivateLicense(c *gin.Context) {
+	var req deactivateLicenseReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(req.Code))
+	if !cdkRe.MatchString(code) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_CDK", "激活码格式不正确")
+		return
+	}
+	deviceID := strings.TrimSpace(req.DeviceID)
+	if len(deviceID) < 8 || len(deviceID) > 128 {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DEVICE_ID", "机器码长度应为 8-128 位")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	if !emailRe.MatchString(email) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
+		return
+	}
+
+	ctx := c.Request.Context()
+	cdkRecord, err := s.Store.GetCDKByCode(ctx, code)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "CDK_NOT_FOUND", "激活码不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if cdkRecord.AppSlug != c.Param("slug") {
+		s.apiError(c, http.StatusUnprocessableEntity, "APP_MISMATCH", "该激活码不属于此应用")
+		return
+	}
+	// 双凭证鉴权：与激活对称，解绑必须由购买邮箱持有人发起。
+	if email != strings.ToLower(strings.TrimSpace(cdkRecord.Email)) {
+		s.apiError(c, http.StatusForbidden, "EMAIL_MISMATCH", "激活码与邮箱不匹配")
+		return
+	}
+
+	err = s.Store.UnbindDevice(ctx, cdkRecord.ID, deviceID)
+	if errors.Is(err, store.ErrNotFound) {
+		// 幂等：设备未绑定视为已解绑，避免客户端重试报错。
+		c.JSON(http.StatusOK, gin.H{"unbound": true})
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"unbound": true})
+}
+
+func (s *Server) signLicense(cdkRecord *store.CDK, level *store.LicenseLevel, deviceID, email string) (string, time.Time, error) {
 	now := time.Now()
 	expiresAt := now.Add(license.TokenTTL)
 	claims := license.Claims{
@@ -202,6 +289,7 @@ func (s *Server) signLicense(cdkRecord *store.CDK, level *store.LicenseLevel, de
 		Level:      level.Name,
 		LevelLabel: level.Label,
 		DeviceID:   deviceID,
+		Email:      email,
 		Features:   append([]string(nil), level.Features...),
 		IssuedAt:   now.Unix(),
 		ExpiresAt:  expiresAt.Unix(),
