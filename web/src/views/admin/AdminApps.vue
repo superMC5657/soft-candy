@@ -265,6 +265,7 @@ onMounted(load)
   background: var(--bg-primary);
   border-radius: var(--radius-card);
   overflow-x: auto;
+  margin-top: 24px;
 }
 
 table {
@@ -340,6 +341,7 @@ tr:last-child td {
   flex-direction: column;
   gap: 16px;
   max-width: 760px;
+  margin-top: 24px;
 }
 
 .form-card h2 {
