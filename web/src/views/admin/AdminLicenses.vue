@@ -365,6 +365,7 @@ onMounted(() => {
   gap: 10px;
   font-size: 14px;
   color: var(--text-secondary);
+  margin-right: 10%;
 }
 
 .head-select select {
