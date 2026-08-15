@@ -194,6 +194,9 @@ func (s *MemoryStore) PublishVersion(_ context.Context, v *Version) error {
 	if _, ok := s.appBySlug[v.AppSlug]; !ok {
 		return ErrNotFound
 	}
+	if v.SourceType == "" {
+		v.SourceType = DownloadSourceOSSCDN
+	}
 	for _, e := range s.versions {
 		if e.AppSlug == v.AppSlug && e.Platform == v.Platform && e.Channel == v.Channel && e.Version == v.Version {
 			return ErrDuplicate

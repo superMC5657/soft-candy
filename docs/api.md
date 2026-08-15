@@ -122,12 +122,17 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
   "version": "1.2.10",
   "platform": "windows",
   "channel": "stable",
+  "sourceType": "oss_cdn",
   "downloadUrl": "https://cdn.example.com/sujiya/1.2.10/setup.exe",
   "notes": "修复若干问题",
   "forceUpdate": false,
   "publishedAt": "2026-08-11T12:00:00+08:00"
 }
 ```
+
+`sourceType` 是下载源策略：`github` 或 `oss_cdn`，未指定时默认 `oss_cdn`。
+客户端只消费 `downloadUrl`，不需要理解下载源策略；管理后台用 `sourceType` 区分
+GitHub Release 外链与 OSS+CDN 下载地址。
 
 无已发布版本返回 `404 VERSION_NOT_FOUND`。版本取该 slug+平台+通道下号最大者（约定纯数字版本号，如 `1.2.10`）。
 
@@ -278,7 +283,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `POST` | `/admin/orders/{orderNo}/reissue-cdk` | 补发卡密：作废旧码 → 生成新码 → 邮件补发（仅 `paid`） |
 | `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK → 置 `refunded` → 邮件通知（仅 `paid`） |
 | `GET` | `/admin/apps/{slug}/versions` | 版本发布历史 |
-| `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, downloadUrl, notes?, forceUpdate? }`（重复 `409 DUPLICATE_VERSION`） |
+| `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, sourceType?, downloadUrl, notes?, forceUpdate? }`；`sourceType` 支持 `github` / `oss_cdn`，默认 `oss_cdn`（重复 `409 DUPLICATE_VERSION`） |
 | `GET` | `/admin/apps/{slug}/license-levels` | 该产品的 Ed25519 授权等级（含公私钥 PEM） |
 | `POST` | `/admin/apps/{slug}/license-levels` | 手动录入授权等级：`{ name, label?, description?, publicKey, privateKey, features?, enabled? }` |
 | `POST` | `/admin/apps/{slug}/license-levels/generate` | 生成并保存一对 Ed25519 密钥：`{ name, label?, description?, features?, enabled? }` |
@@ -292,7 +297,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 mock 渠道下退款为本地状态变更（无真实资金流）。退款会作废 CDK；需要释放单台设备时，
 可在管理后台激活授权页人工解绑。
 
-错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION`（422）、
+错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION` / `INVALID_DOWNLOAD_SOURCE`（422）、
 `NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）。
 
 开发辅助：`go run ./scripts/totcp <BASE32_SECRET>` 打印当前 TOTP 动态码（curl 登录用）；

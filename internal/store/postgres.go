@@ -641,11 +641,14 @@ func (s *PostgresStore) UnbindActivation(ctx context.Context, id int64) error {
 // ---------- 版本分发 ----------
 
 func (s *PostgresStore) PublishVersion(ctx context.Context, v *Version) error {
+	if v.SourceType == "" {
+		v.SourceType = DownloadSourceOSSCDN
+	}
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO app_versions (app_id, version, platform, channel, download_url, notes, force_update)
-		 SELECT id, $2, $3, $4, $5, $6, $7 FROM apps WHERE slug = $1
+		`INSERT INTO app_versions (app_id, version, platform, channel, download_url, source_type, notes, force_update)
+		 SELECT id, $2, $3, $4, $5, $6, $7, $8 FROM apps WHERE slug = $1
 		 RETURNING published_at`,
-		v.AppSlug, v.Version, v.Platform, v.Channel, v.DownloadURL, v.Notes, v.ForceUpdate,
+		v.AppSlug, v.Version, v.Platform, v.Channel, v.DownloadURL, v.SourceType, v.Notes, v.ForceUpdate,
 	).Scan(&v.PublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -660,13 +663,13 @@ func (s *PostgresStore) LatestVersion(ctx context.Context, slug, platform, chann
 	var v Version
 	// 版本号按点分段转整数数组比较（MVP 约定纯数字版本号，如 1.2.10）
 	err := s.pool.QueryRow(ctx, `
-		SELECT v.version, v.platform, v.channel, v.download_url, v.notes, v.force_update, v.published_at
+		SELECT v.version, v.platform, v.channel, v.source_type, v.download_url, v.notes, v.force_update, v.published_at
 		FROM app_versions v JOIN apps a ON a.id = v.app_id
 		WHERE a.slug = $1 AND v.platform = $2 AND v.channel = $3
 		ORDER BY string_to_array(v.version, '.')::int[] DESC
 		LIMIT 1`,
 		slug, platform, channel,
-	).Scan(&v.Version, &v.Platform, &v.Channel, &v.DownloadURL, &v.Notes, &v.ForceUpdate, &v.PublishedAt)
+	).Scan(&v.Version, &v.Platform, &v.Channel, &v.SourceType, &v.DownloadURL, &v.Notes, &v.ForceUpdate, &v.PublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -679,7 +682,7 @@ func (s *PostgresStore) LatestVersion(ctx context.Context, slug, platform, chann
 
 func (s *PostgresStore) ListVersions(ctx context.Context, slug string) ([]Version, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT v.version, v.platform, v.channel, v.download_url, v.notes, v.force_update, v.published_at
+		SELECT v.version, v.platform, v.channel, v.source_type, v.download_url, v.notes, v.force_update, v.published_at
 		FROM app_versions v JOIN apps a ON a.id = v.app_id
 		WHERE a.slug = $1
 		ORDER BY v.published_at DESC`, slug)
@@ -691,7 +694,7 @@ func (s *PostgresStore) ListVersions(ctx context.Context, slug string) ([]Versio
 	versions := []Version{}
 	for rows.Next() {
 		var v Version
-		if err := rows.Scan(&v.Version, &v.Platform, &v.Channel, &v.DownloadURL, &v.Notes, &v.ForceUpdate, &v.PublishedAt); err != nil {
+		if err := rows.Scan(&v.Version, &v.Platform, &v.Channel, &v.SourceType, &v.DownloadURL, &v.Notes, &v.ForceUpdate, &v.PublishedAt); err != nil {
 			return nil, err
 		}
 		v.AppSlug = slug

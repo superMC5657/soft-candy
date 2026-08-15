@@ -32,19 +32,27 @@ function Load-EnvFile([string]$path) {
     }
 }
 
-function Http-Up([string]$url) {
-    try { Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 | Out-Null; return $true }
-    catch { return $false }
+function Http-Up([string[]]$urls) {
+    foreach ($url in $urls) {
+        try {
+            Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 | Out-Null
+            return $url
+        }
+        catch { }
+    }
+    return $null
 }
 
-function Wait-Http([string]$url, [string]$name, [int]$timeoutSec = 180) {
-    # 用 HTTP 探测而非 TCP：vite 可能仅监听 IPv6 ::1，127.0.0.1 连不上但实际可用
+function Wait-Http([string[]]$urls, [string]$name, [int]$timeoutSec = 180) {
+    # 用 HTTP 探测而非 TCP：vite 可能只监听 IPv6 ::1 或 IPv4 127.0.0.1，
+    # 因此按 localhost / 127.0.0.1 / [::1] 依次探测
     $deadline = (Get-Date).AddSeconds($timeoutSec)
     while ((Get-Date) -lt $deadline) {
-        if (Http-Up $url) { Say "$name 就绪 $url"; return $true }
+        $url = Http-Up $urls
+        if ($url) { Say "$name 就绪 $url"; return $true }
         Start-Sleep 1
     }
-    Say "$name 启动超时（$url），请查看 .dev 下日志"
+    Say "$name 启动超时（$($urls -join ' / ')），请查看 .dev 下日志"
     return $false
 }
 
@@ -81,18 +89,24 @@ function Wait-DbHealthy([int]$timeoutSec = 120) {
 }
 
 # 前后端可用性探测地址（启动预检、等待就绪、停止后复查共用）
-$checks = @{
-    'http://127.0.0.1:8080/api/v1/apps' = '后端 :8080'
-    'http://localhost:5173/'            = '前端 :5173'
-}
+$checks = @(
+    @{
+        Name = '后端 :8080'
+        Urls = @('http://127.0.0.1:8080/api/v1/apps')
+    }
+    @{
+        Name = '前端 :5173'
+        Urls = @('http://localhost:5173/', 'http://127.0.0.1:5173/', 'http://[::1]:5173/')
+    }
+)
 
 # ---------- 停止 ----------
 if ($Stop) {
     Say '停止前端与后端…'
     Stop-ByPidFile (Join-Path $devDir 'web.pid')
     Stop-ByPidFile (Join-Path $devDir 'backend.pid')
-    foreach ($kv in $checks.GetEnumerator()) {
-        if (Http-Up $kv.Key) { Say "警告: $($kv.Value) 仍在运行（可能非本脚本启动），请手动处理" }
+    foreach ($check in $checks) {
+        if (Http-Up $check.Urls) { Say "警告: $($check.Name) 仍在运行（可能非本脚本启动），请手动处理" }
     }
     Say '停止数据库容器…'
     Push-Location $root; docker compose stop; Pop-Location
@@ -107,9 +121,9 @@ foreach ($cmd in 'docker', 'go', 'node') {
         Say "缺少 $cmd，请先安装"; exit 1
     }
 }
-foreach ($kv in $checks.GetEnumerator()) {
-    if (Http-Up $kv.Key) {
-        Say "$($kv.Value) 已在运行。先运行 'pwsh scripts/dev.ps1 -Stop'，或手动停止占用进程"
+foreach ($check in $checks) {
+    if (Http-Up $check.Urls) {
+        Say "$($check.Name) 已在运行。先运行 'pwsh scripts/dev.ps1 -Stop'，或手动停止占用进程"
         exit 1
     }
 }
@@ -156,7 +170,7 @@ $web = Start-Process -FilePath 'cmd' -ArgumentList '/c', 'npm', 'run', 'dev' -Wo
     -RedirectStandardError (Join-Path $devDir 'web.err.log')
 $web.Id | Set-Content (Join-Path $devDir 'web.pid')
 
-$ok = (Wait-Http 'http://127.0.0.1:8080/api/v1/apps' '后端') -and (Wait-Http 'http://localhost:5173/' '前端')
+$ok = (Wait-Http $checks[0].Urls $checks[0].Name) -and (Wait-Http $checks[1].Urls $checks[1].Name)
 if (-not $ok) { exit 1 }
 
 Say ''

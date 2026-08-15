@@ -338,6 +338,7 @@ type adminVersionReq struct {
 	Version     string `json:"version"`
 	Platform    string `json:"platform"`
 	Channel     string `json:"channel"`
+	SourceType  string `json:"sourceType"`
 	DownloadURL string `json:"downloadUrl"`
 	Notes       string `json:"notes"`
 	ForceUpdate bool   `json:"forceUpdate"`
@@ -359,6 +360,13 @@ func (s *Server) adminPublishVersion(c *gin.Context) {
 		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_VERSION", "下载地址不能为空")
 		return
 	}
+	if req.SourceType == "" {
+		req.SourceType = store.DownloadSourceOSSCDN
+	}
+	if req.SourceType != store.DownloadSourceGitHub && req.SourceType != store.DownloadSourceOSSCDN {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DOWNLOAD_SOURCE", "下载源仅支持 github 或 oss_cdn")
+		return
+	}
 	if req.Platform == "" {
 		req.Platform = "windows"
 	}
@@ -368,7 +376,7 @@ func (s *Server) adminPublishVersion(c *gin.Context) {
 
 	v := &store.Version{
 		AppSlug: c.Param("slug"), Version: req.Version, Platform: req.Platform,
-		Channel: req.Channel, DownloadURL: req.DownloadURL, Notes: req.Notes,
+		Channel: req.Channel, SourceType: req.SourceType, DownloadURL: req.DownloadURL, Notes: req.Notes,
 		ForceUpdate: req.ForceUpdate,
 	}
 	if err := s.Store.PublishVersion(c.Request.Context(), v); err != nil {

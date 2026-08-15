@@ -21,6 +21,11 @@ type Feature struct {
 	Text  string `json:"text"`
 }
 
+const (
+	DownloadSourceGitHub = "github"
+	DownloadSourceOSSCDN = "oss_cdn"
+)
+
 type App struct {
 	ID                  int64     `json:"-"`
 	Slug                string    `json:"slug"`
@@ -93,6 +98,7 @@ type Version struct {
 	Version     string    `json:"version"`
 	Platform    string    `json:"platform"`
 	Channel     string    `json:"channel"`
+	SourceType  string    `json:"sourceType"`
 	DownloadURL string    `json:"downloadUrl"`
 	Notes       string    `json:"notes"`
 	ForceUpdate bool      `json:"forceUpdate"`

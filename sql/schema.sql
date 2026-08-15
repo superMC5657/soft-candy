@@ -90,8 +90,11 @@ CREATE TABLE IF NOT EXISTS app_versions (
     platform     TEXT NOT NULL DEFAULT 'windows', -- MVP 仅 windows（共识第 4 节）
     channel      TEXT NOT NULL DEFAULT 'stable',
     download_url TEXT NOT NULL,
+    source_type  TEXT NOT NULL DEFAULT 'oss_cdn', -- github | oss_cdn
     notes        TEXT NOT NULL DEFAULT '',
     force_update BOOLEAN NOT NULL DEFAULT FALSE, -- 后台发布表单"强制更新"标记
     published_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (app_id, platform, channel, version)
 );
+
+ALTER TABLE app_versions ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'oss_cdn';

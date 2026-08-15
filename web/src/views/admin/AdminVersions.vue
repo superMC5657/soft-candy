@@ -12,6 +12,7 @@ const form = reactive({
   version: '',
   platform: 'windows',
   channel: 'stable',
+  sourceType: 'oss_cdn',
   downloadUrl: '',
   notes: '',
   forceUpdate: false
@@ -65,6 +66,10 @@ function fmtTime(iso) {
   return iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
 
+function sourceLabel(sourceType) {
+  return sourceType === 'github' ? 'GitHub' : 'OSS+CDN'
+}
+
 watch(slug, loadVersions)
 onMounted(() => {
   loadApps().then(loadVersions)
@@ -109,8 +114,19 @@ onMounted(() => {
           </label>
         </div>
         <label>
+          <span>下载源</span>
+          <select v-model="form.sourceType">
+            <option value="oss_cdn">OSS + CDN</option>
+            <option value="github">GitHub Release</option>
+          </select>
+        </label>
+        <label>
           <span>安装包下载地址</span>
-          <input v-model="form.downloadUrl" placeholder="https://cdn…/setup.exe" required />
+          <input
+            v-model="form.downloadUrl"
+            :placeholder="form.sourceType === 'github' ? 'https://github.com/…/releases/download/…' : 'https://cdn…/setup.exe'"
+            required
+          />
         </label>
         <label>
           <span>更新说明</span>
@@ -133,18 +149,20 @@ onMounted(() => {
               <th>版本</th>
               <th>通道</th>
               <th>强制</th>
+              <th>下载源</th>
               <th>下载地址</th>
               <th>发布时间</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="versions.length === 0">
-              <td colspan="5" class="empty">尚未发布任何版本</td>
+              <td colspan="6" class="empty">尚未发布任何版本</td>
             </tr>
             <tr v-for="v in versions" :key="v.version + v.channel">
               <td class="mono">{{ v.version }}</td>
               <td>{{ v.channel }}</td>
               <td>{{ v.forceUpdate ? '是' : '否' }}</td>
+              <td>{{ sourceLabel(v.sourceType) }}</td>
               <td class="url"><a :href="v.downloadUrl" target="_blank" rel="noopener">下载</a></td>
               <td>{{ fmtTime(v.publishedAt) }}</td>
             </tr>

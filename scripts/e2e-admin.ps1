@@ -72,14 +72,14 @@ Write-Host "6b. 下架后前台列表: slugs=$($slugs -join ',') (不含 demoapp
 
 # 7. 版本发布 + 公开检查更新接口
 $ver = Json 'POST' "$base/api/v1/admin/apps/sujiya/versions" @{
-    version = '1.2.10'; downloadUrl = 'https://cdn.example.com/sujiya/1.2.10/setup.exe'
+    version = '1.2.10'; sourceType = 'github'; downloadUrl = 'https://github.com/soft-candy/sujiya/releases/download/1.2.10/setup.exe'
     notes = '修复若干问题'; forceUpdate = $false
 } $tok
 Json 'POST' "$base/api/v1/admin/apps/sujiya/versions" @{
-    version = '1.1.0'; downloadUrl = 'https://cdn.example.com/sujiya/1.1.0/setup.exe'
+    version = '1.1.0'; sourceType = 'oss_cdn'; downloadUrl = 'https://cdn.example.com/sujiya/1.1.0/setup.exe'
 } $tok | Out-Null
 $latest = Json 'GET' "$base/api/v1/apps/sujiya/latest"
-Write-Host "7. 版本发布: 发布=$($ver.version) latest=$($latest.version) (期望 1.2.10)"
+Write-Host "7. 版本发布: 发布=$($ver.version) source=$($ver.sourceType) latest=$($latest.version) latest-source=$($latest.sourceType) (期望 1.2.10/github)"
 
 # 8. 一键退款（mock 渠道：退款+作废 CDK+置 refunded）
 $refund = Json 'POST' "$base/api/v1/admin/orders/$($created.orderNo)/refund" @{} $tok
