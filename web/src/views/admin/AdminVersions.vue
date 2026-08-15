@@ -231,8 +231,12 @@ onMounted(() => {
 
 .grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+}
+
+.grid label {
+  min-width: 0;
 }
 
 label {
@@ -243,9 +247,11 @@ label {
   color: var(--text-secondary);
 }
 
-input,
+input:not([type='checkbox']),
 select,
 textarea {
+  width: 100%;
+  min-width: 0;
   padding: 10px 14px;
   border: 1px solid #d2d2d7;
   border-radius: var(--radius-field);
@@ -253,6 +259,12 @@ textarea {
   font-size: 14px;
   background: var(--bg-primary);
   color: var(--text-primary);
+}
+
+@media (max-width: 720px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 input:focus,
