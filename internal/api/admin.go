@@ -28,6 +28,7 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 
 		authed := admin.Group("", s.adminAuth)
 		{
+			authed.POST("/media", s.adminUploadMedia)
 			authed.GET("/apps", s.adminListApps)
 			authed.POST("/apps", s.adminCreateApp)
 			authed.PUT("/apps/:slug", s.adminUpdateApp)
@@ -116,11 +117,23 @@ type adminAppReq struct {
 	Description         string          `json:"description"`
 	Price               float64         `json:"price"`
 	Accent              string          `json:"accent"`
+	CoverImageURL       string          `json:"coverImageUrl"`
 	DownloadURL         string          `json:"downloadUrl"`
 	OnSale              bool            `json:"onSale"`
 	ActivationLimit     int             `json:"activationLimit"`
 	DefaultLicenseLevel string          `json:"defaultLicenseLevel"`
 	Features            []store.Feature `json:"features"`
+}
+
+// validImageURL 图片地址为空（用自动生成占位/纯文字）、或为站内 /uploads 与 http(s) 外链
+func validImageURL(u string) bool {
+	if u == "" {
+		return true
+	}
+	if len(u) > 2048 {
+		return false
+	}
+	return strings.HasPrefix(u, "/uploads/") || strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://")
 }
 
 func (a *adminAppReq) validate() (code, message string) {
@@ -142,6 +155,14 @@ func (a *adminAppReq) validate() (code, message string) {
 	if strings.TrimSpace(a.DefaultLicenseLevel) == "" {
 		a.DefaultLicenseLevel = "pro"
 	}
+	if !validImageURL(a.CoverImageURL) {
+		return "INVALID_IMAGE_URL", "封面图地址不合法"
+	}
+	for _, f := range a.Features {
+		if !validImageURL(f.ImageURL) {
+			return "INVALID_IMAGE_URL", "功能点配图地址不合法"
+		}
+	}
 	return "", ""
 }
 
@@ -149,8 +170,9 @@ func (a *adminAppReq) toStoreApp() *store.App {
 	app := &store.App{
 		Slug: a.Slug, Name: a.Name, Category: a.Category, Tagline: a.Tagline,
 		Description: a.Description, Price: a.Price, Accent: a.Accent,
-		DownloadURL: a.DownloadURL, OnSale: a.OnSale, ActivationLimit: a.ActivationLimit,
-		DefaultLicenseLevel: a.DefaultLicenseLevel, Features: a.Features,
+		CoverImageURL: a.CoverImageURL, DownloadURL: a.DownloadURL, OnSale: a.OnSale,
+		ActivationLimit: a.ActivationLimit, DefaultLicenseLevel: a.DefaultLicenseLevel,
+		Features: a.Features,
 	}
 	if app.Accent == "" {
 		app.Accent = "#0071E3"

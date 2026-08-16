@@ -103,10 +103,14 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
   "description": "…",
   "price": 68,
   "accent": "#FF9F0A",
+  "coverImageUrl": "",
   "downloadUrl": "https://cdn.example.com/apps/sujiya/latest/windows",
-  "features": [ { "title": "…", "text": "…" } ]
+  "features": [ { "title": "…", "text": "…", "imageUrl": "" } ]
 }
 ```
+
+`coverImageUrl` 为空时前台用 CSS 自动生成示意窗口占位；`imageUrl` 为空的功能点纯文字展示。
+图片由管理端 `POST /admin/media` 上传（存本地 `UPLOAD_DIR`，经 `/uploads` 静态服务）。
 
 种子数据仅首次建库时写入，此后产品由管理后台维护（见第 7 节）。
 
@@ -146,6 +150,7 @@ JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/i
 | `SITE_BASE_URL` | `http://localhost:8080` | 回跳/回调拼接基址；前端 dev 联调时设为 `http://localhost:5173` |
 | `STORE_DRIVER` | `memory` | `postgres` 生产 / `memory` 本地联调（重启丢数据） |
 | `DATABASE_URL` | — | PostgreSQL 连接串，schema 启动时自动迁移 |
+| `UPLOAD_DIR` | `uploads` | 管理端上传图片的本地目录，经 `/uploads` 静态服务（immutable 缓存）；备份需包含 |
 | `PAYMENT_PROVIDER` | `mock` | `hupijiao` 需配 `HUPIJIAO_APPID`、`HUPIJIAO_APPSECRET` |
 | `MAIL_PROVIDER` | `console` | `smtp` 需配 `SMTP_USER`、`SMTP_PASS`（QQ 邮箱授权码） |
 | `ADMIN_PASSWORD` | 启动时生成并打印 | 单管理员密码，生产必须固化 |
@@ -186,6 +191,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `GET` | `/admin/apps` | 全部产品（含下架，带 `onSale`） |
 | `POST` | `/admin/apps` | 新增产品（slug 小写字母数字连字符 2-32 位；重复 `409 DUPLICATE_SLUG`） |
 | `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架、激活次数与默认授权等级；slug 不可改） |
+| `POST` | `/admin/media` | 上传图片（multipart 字段 `file`）：嗅探限 PNG/JPEG/WebP/GIF，≤5MB，返回 `201 { "url": "/uploads/apps/<随机名>" }`；封面与功能点配图先上传拿 URL 再随产品提交 |
 | `GET` | `/admin/orders?status=&email=&limit=&offset=` | 订单分页列表，返回 `{ orders, total }` |
 | `POST` | `/admin/orders/{orderNo}/reissue-cdk` | 补发卡密：作废旧码 → 生成新码 → 邮件补发（仅 `paid`） |
 | `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK 并解绑全部设备 → 置 `refunded` → 邮件通知（仅 `paid`） |
@@ -209,7 +215,12 @@ mock 渠道下退款为本地状态变更（无真实资金流）。退款会作
 已激活设备的在线续验被拒（`401 CDK_REVOKED`），注销激活同样被拒（`422 CDK_UNAVAILABLE`）；黑名单不可解除。
 
 错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION` / `INVALID_DOWNLOAD_SOURCE`（422）、
-`NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）。
+`NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）、
+`INVALID_IMAGE_URL`（422 封面/配图地址不合法：须为空或 `/uploads/`、`http(s)://` 前缀且 ≤2048 字符）、
+`UNSUPPORTED_MEDIA_TYPE`（415 上传非图片）、`PAYLOAD_TOO_LARGE`（413 上传超 5MB）。
+
+产品对象新增字段：`coverImageUrl`（封面，空=前台自动生成示意窗口）与 `features[].imageUrl`
+（功能点配图，空=纯文字）；均由 `/admin/media` 上传后随 `POST/PUT /admin/apps` 提交。
 
 开发辅助：`go run ./scripts/totcp <BASE32_SECRET>` 打印当前 TOTP 动态码（curl 登录用）；
 `scripts/e2e-admin.ps1` 为管理端全链路验证脚本。

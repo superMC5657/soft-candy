@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -58,6 +59,7 @@ func main() {
 
 	r := gin.Default()
 	server.Register(r)
+	mountUploads(r, cfg.UploadDir)
 	mountSPA(r)
 
 	srv := &http.Server{Addr: ":" + cfg.Port, Handler: r}
@@ -145,6 +147,19 @@ func initAuthenticator(cfg *config.Config) *auth.Authenticator {
 		log.Println("[admin] 未配置 ADMIN_JWT_SECRET，本次会话用随机密钥（重启后登录失效）")
 	}
 	return auth.NewAuthenticator(password, totpSecret, cfg.AdminTOTPEnabled, jwtSecret, cfg.AdminTokenTTL)
+}
+
+// mountUploads 服务管理端上传的图片（本地磁盘 UPLOAD_DIR）。
+// 文件名随机、换图即换名，可按 immutable 永久缓存；备份时需要连同该目录一起备份。
+func mountUploads(r *gin.Engine, dir string) {
+	if err := os.MkdirAll(filepath.Join(dir, "apps"), 0o755); err != nil {
+		log.Fatalf("创建上传目录失败: %v", err)
+	}
+	files := http.StripPrefix("/uploads/", http.FileServer(http.Dir(dir)))
+	r.GET("/uploads/*filepath", func(c *gin.Context) {
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		files.ServeHTTP(c.Writer, c.Request)
+	})
 }
 
 // mountSPA 用 go:embed 的前端产物服务静态资源，非 /api 路径回退 index.html（Vue Router history 模式）

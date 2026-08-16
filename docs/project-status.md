@@ -135,6 +135,25 @@
 - 同步清理：文档索引中已删除的 `授权后端-Go多应用多Key方案.md` 条目用删除线标识；
   全部指向旧路径 `docs/client-license.md` 的引用改为新路径
 
+### 2.10 ✅ 应用展示升级（可选封面 + 功能点配图）
+
+- **需求**：封面原为 CSS 自动生成示意窗口、功能分区纯文字，展示能力不足；
+  需求与验收记录见 `.scratch/app-showcase/spec.md`
+- **图片上传**：新增管理端 `POST /api/v1/admin/media`（multipart，嗅探限 PNG/JPEG/WebP/GIF、
+  ≤5MB、随机文件名），存本地 `UPLOAD_DIR`（默认 `uploads/`，环境变量可配），
+  经 `/uploads` 静态服务（`Cache-Control: immutable` 永久缓存，文件名随机换图即换名）；
+  数据库只存 URL，未来迁 OSS 只需改 URL 指向（用户确认本地磁盘方案）
+- **数据模型**：`apps.cover_image_url` 与 `app_features.image_url`（幂等 ALTER 迁移），
+  公开产品对象新增 `coverImageUrl` / `features[].imageUrl`
+- **前台**：详情页首屏与首页卡片有封面时显示 `<img>`（加载失败自动回退示意窗口）；
+  功能点有配图时升级为图文两栏交替布局（窄屏图上文下），无配图保持纯文字；
+  前端本地回退 mock 数据同步补齐字段
+- **管理后台**：产品表单新增封面区块（预览/上传/移除，未上传时提示前台将自动生成），
+  功能点行支持配图（缩略图/上传/清除）；选中文件即上传拿 URL，保存只提交 URL
+- **校验与测试**：封面/配图地址须为空或 `/uploads/`、`http(s)://` 前缀（`422 INVALID_IMAGE_URL`）；
+  上传非图片 `415`、超 5MB `413`、未认证 `401`；`internal/api/admin_media_test.go` 覆盖以上场景
+- **已知取舍**：换图/删图后旧文件留盘（孤儿文件不清理），后续随 OSS 迁移解决
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：双击仓库根目录 `dev.bat`，或
@@ -207,7 +226,7 @@ go build -o .dev/backend.exe .
 |---|---|
 | 虎皮椒商户号 | 下单参数、回调验签、退款接口均按公开文档编写，须小额订单实测后切换 `PAYMENT_PROVIDER=hupijiao` |
 | QQ 邮箱 SMTP | 配置 `SMTP_USER`/`SMTP_PASS`（授权码，非登录密码）切 `MAIL_PROVIDER=smtp`；实测用 `go run ./scripts/mailtest <收件邮箱>` 一条命令验证送达与垃圾箱率；实现含 10s 超时与 RFC 2047 中文主题编码 |
-| OSS + CDN 直传 | 共识要求管理后台直传安装包、数据库只存元信息；已支持 OSS+CDN 下载地址，直传上传能力未实现 |
+| OSS + CDN 直传 | 共识要求管理后台直传安装包、数据库只存元信息；已支持 OSS+CDN 下载地址，直传上传能力未实现（封面/功能配图已走本地 `/uploads`，见 2.10） |
 | 占位信息替换 | 支持邮箱（现 `support@example.com`）、ICP 备案号、产品真实截图（现为 CSS 模拟窗口）与真实下载地址 |
 
 ### 4.3 真实产品

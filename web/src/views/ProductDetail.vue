@@ -9,8 +9,18 @@ const route = useRoute()
 const product = ref(null)
 const loaded = ref(false)
 
+// 图片加载失败时回退：封面 → 自动生成的示意窗口，功能配图 → 纯文字布局
+const coverFailed = ref(false)
+const failedImages = ref(new Set())
+
+function markImageFailed(url) {
+  failedImages.value = new Set(failedImages.value).add(url)
+}
+
 const load = async () => {
   loaded.value = false
+  coverFailed.value = false
+  failedImages.value = new Set()
   product.value = await fetchAppBySlug(route.params.slug)
   loaded.value = true
 }
@@ -34,7 +44,14 @@ useReveal(loaded)
     <section class="hero">
       <div class="container hero-grid">
         <div class="shot" data-reveal>
-          <AppWindowMock :accent="product.accent" :title="product.name" large />
+          <img
+            v-if="product.coverImageUrl && !coverFailed"
+            class="cover"
+            :src="product.coverImageUrl"
+            :alt="`${product.name} 封面`"
+            @error="coverFailed = true"
+          />
+          <AppWindowMock v-else :accent="product.accent" :title="product.name" large />
         </div>
         <div class="info" data-reveal>
           <p class="eyebrow">{{ product.category }}</p>
@@ -53,14 +70,28 @@ useReveal(loaded)
       </div>
     </section>
 
-    <!-- 功能分区：白底 / 灰底交替，每段一个卖点 -->
+    <!-- 功能分区：白底 / 灰底交替；有配图时图文两栏并左右交替，无图保持窄栏居中 -->
     <section
       v-for="(feature, index) in product.features"
       :key="feature.title"
       class="feature"
       :class="{ alt: index % 2 === 1 }"
     >
-      <div class="container narrow" data-reveal>
+      <div
+        v-if="feature.imageUrl && !failedImages.has(feature.imageUrl)"
+        class="container split"
+        :class="{ flip: index % 2 === 1 }"
+        data-reveal
+      >
+        <div class="split-text">
+          <h2>{{ feature.title }}</h2>
+          <p>{{ feature.text }}</p>
+        </div>
+        <div class="split-media">
+          <img :src="feature.imageUrl" :alt="feature.title" loading="lazy" @error="markImageFailed(feature.imageUrl)" />
+        </div>
+      </div>
+      <div v-else class="container narrow" data-reveal>
         <h2>{{ feature.title }}</h2>
         <p>{{ feature.text }}</p>
       </div>
@@ -96,6 +127,15 @@ useReveal(loaded)
 
 .shot {
   transform: translateY(4px);
+}
+
+.cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-float);
 }
 
 .eyebrow {
@@ -168,6 +208,25 @@ useReveal(loaded)
   color: var(--text-secondary);
 }
 
+/* 图文两栏功能分区：偶数段文左图右，奇数段翻转 */
+.container.split {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr;
+  gap: 56px;
+  align-items: center;
+}
+
+.split.flip .split-media {
+  order: -1;
+}
+
+.split-media img {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-float);
+}
+
 .notice {
   padding: 0 0 110px;
   background: var(--bg-primary);
@@ -227,6 +286,15 @@ useReveal(loaded)
 
   .info h1 {
     font-size: 40px;
+  }
+
+  .container.split {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .split-media {
+    order: -1; /* 窄屏图上文下 */
   }
 }
 

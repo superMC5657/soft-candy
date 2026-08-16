@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS apps (
     description  TEXT NOT NULL DEFAULT '',
     price        NUMERIC(10, 2) NOT NULL,
     accent       TEXT NOT NULL DEFAULT '#0071E3',
+    cover_image_url TEXT NOT NULL DEFAULT '', -- 封面图，空=前台自动生成示意窗口
     download_url TEXT NOT NULL DEFAULT '',
     on_sale      BOOLEAN NOT NULL DEFAULT TRUE,
     activation_limit     INT NOT NULL DEFAULT 2,
@@ -19,14 +20,18 @@ CREATE TABLE IF NOT EXISTS apps (
 
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 2;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS default_license_level TEXT NOT NULL DEFAULT 'pro';
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS cover_image_url TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS app_features (
     id       BIGSERIAL PRIMARY KEY,
     app_id   BIGINT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     position INT NOT NULL DEFAULT 0,
     title    TEXT NOT NULL,
-    text     TEXT NOT NULL
+    text     TEXT NOT NULL,
+    image_url TEXT NOT NULL DEFAULT '' -- 功能点配图，空=纯文字展示
 );
+
+ALTER TABLE app_features ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS orders (
     id         BIGSERIAL PRIMARY KEY,

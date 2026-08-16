@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { listApps, createApp, updateApp } from '../../api/admin'
+import { listApps, createApp, updateApp, uploadImage } from '../../api/admin'
 
 const apps = ref([])
 const notice = ref('')
@@ -14,6 +14,7 @@ const emptyForm = () => ({
   description: '',
   price: 0,
   accent: '#0071E3',
+  coverImageUrl: '',
   downloadUrl: '',
   onSale: true,
   activationLimit: 2,
@@ -56,11 +57,46 @@ function openEdit(app) {
 }
 
 function addFeature() {
-  form.features.push({ title: '', text: '' })
+  form.features.push({ title: '', text: '', imageUrl: '' })
 }
 
 function removeFeature(i) {
   form.features.splice(i, 1)
+}
+
+// 封面与功能点配图：选中文件即上传拿 URL，保存时只提交 URL
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
+const coverUploading = ref(false)
+const featureUploading = ref(-1)
+
+async function pickCover(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  coverUploading.value = true
+  try {
+    const { url } = await uploadImage(file)
+    form.coverImageUrl = url
+  } catch (err) {
+    show(err.message ?? '封面上传失败', 'err')
+  } finally {
+    coverUploading.value = false
+  }
+}
+
+async function pickFeatureImage(i, e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  featureUploading.value = i
+  try {
+    const { url } = await uploadImage(file)
+    form.features[i].imageUrl = url
+  } catch (err) {
+    show(err.message ?? '配图上传失败', 'err')
+  } finally {
+    featureUploading.value = -1
+  }
 }
 
 async function submit() {
@@ -196,15 +232,55 @@ onMounted(load)
         <input v-model="form.downloadUrl" placeholder="https://…" />
       </label>
 
+      <div class="cover-block">
+        <div class="features-head">
+          <h3>封面图（可选）</h3>
+        </div>
+        <div class="cover-row">
+          <div class="cover-preview">
+            <img v-if="form.coverImageUrl" :src="form.coverImageUrl" alt="封面预览" />
+            <span v-else class="cover-empty">未上传封面，前台将显示自动生成的示意窗口</span>
+          </div>
+          <div class="cover-actions">
+            <label class="link-btn as-btn" :class="{ disabled: coverUploading }">
+              <input type="file" :accept="IMAGE_ACCEPT" hidden @change="pickCover" />
+              {{ coverUploading ? '上传中…' : form.coverImageUrl ? '更换封面' : '上传封面' }}
+            </label>
+            <button
+              v-if="form.coverImageUrl"
+              type="button"
+              class="link-btn danger"
+              @click="form.coverImageUrl = ''"
+            >
+              移除封面
+            </button>
+            <p class="hint">建议 16:10 比例；PNG / JPEG / WebP / GIF，不超过 5MB</p>
+          </div>
+        </div>
+      </div>
+
       <div class="features-block">
         <div class="features-head">
           <h3>功能点</h3>
           <button type="button" class="link-btn" @click="addFeature">添加功能点</button>
         </div>
         <div v-for="(f, i) in form.features" :key="i" class="feature-row">
-          <input v-model="f.title" placeholder="功能标题" />
-          <input v-model="f.text" placeholder="功能描述" />
-          <button type="button" class="link-btn danger" @click="removeFeature(i)">删除</button>
+          <div class="feature-main">
+            <input v-model="f.title" placeholder="功能标题" />
+            <input v-model="f.text" placeholder="功能描述" />
+            <button type="button" class="link-btn danger" @click="removeFeature(i)">删除</button>
+          </div>
+          <div class="feature-image">
+            <img v-if="f.imageUrl" :src="f.imageUrl" class="thumb" alt="功能配图预览" />
+            <label class="link-btn as-btn" :class="{ disabled: featureUploading === i }">
+              <input type="file" :accept="IMAGE_ACCEPT" hidden @change="pickFeatureImage(i, $event)" />
+              {{ featureUploading === i ? '上传中…' : f.imageUrl ? '更换配图' : '上传配图' }}
+            </label>
+            <button v-if="f.imageUrl" type="button" class="link-btn danger" @click="f.imageUrl = ''">
+              清除配图
+            </button>
+            <span v-else class="hint">配图后详情页该功能分区以图文两栏展示</span>
+          </div>
         </div>
         <p v-if="form.features.length === 0" class="hint">尚未添加功能点</p>
       </div>
@@ -414,18 +490,102 @@ textarea:focus {
   font-size: 16px;
 }
 
+.cover-block {
+  border-top: 1px solid #f0f0f2;
+  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cover-row {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+
+.cover-preview {
+  width: 240px;
+  aspect-ratio: 16 / 10;
+  border: 1px dashed #d2d2d7;
+  border-radius: var(--radius-field);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-alt);
+}
+
+.cover-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cover-empty {
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: center;
+  line-height: 1.6;
+  padding: 0 16px;
+}
+
+.cover-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.cover-actions .hint {
+  margin: 0;
+}
+
 .feature-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #f0f0f2;
+  border-radius: var(--radius-field);
+}
+
+.feature-main {
   display: flex;
   gap: 8px;
 }
 
-.feature-row input:first-child {
+.feature-main input:first-child {
   width: 200px;
   flex-shrink: 0;
 }
 
-.feature-row input:nth-child(2) {
+.feature-main input:nth-child(2) {
   flex: 1;
+}
+
+.feature-image {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.feature-image .thumb {
+  width: 96px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #e8e8ed;
+}
+
+.link-btn.as-btn {
+  cursor: pointer;
+}
+
+.link-btn.as-btn.disabled {
+  opacity: 0.6;
+  pointer-events: none;
 }
 
 .link-btn {

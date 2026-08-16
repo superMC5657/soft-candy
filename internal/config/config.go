@@ -14,6 +14,8 @@ type Config struct {
 	StoreDriver string // postgres | memory（memory 仅本地联调）
 	DatabaseURL string
 
+	UploadDir string // 管理端上传图片的本地目录，经 /uploads 静态服务；数据库只存 URL
+
 	PaymentProvider   string // mock | hupijiao
 	HupijiaoAppID     string
 	HupijiaoSecret    string
@@ -45,6 +47,8 @@ func Load() *Config {
 
 		StoreDriver: env("STORE_DRIVER", "memory"),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
+
+		UploadDir: env("UPLOAD_DIR", "uploads"),
 
 		PaymentProvider:   env("PAYMENT_PROVIDER", "mock"),
 		HupijiaoAppID:     os.Getenv("HUPIJIAO_APPID"),

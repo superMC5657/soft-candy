@@ -17,8 +17,9 @@ var (
 )
 
 type Feature struct {
-	Title string `json:"title"`
-	Text  string `json:"text"`
+	Title    string `json:"title"`
+	Text     string `json:"text"`
+	ImageURL string `json:"imageUrl"`
 }
 
 const (
@@ -35,6 +36,7 @@ type App struct {
 	Description         string    `json:"description"`
 	Price               float64   `json:"price"`
 	Accent              string    `json:"accent"`
+	CoverImageURL       string    `json:"coverImageUrl"`
 	DownloadURL         string    `json:"downloadUrl"`
 	OnSale              bool      `json:"onSale"`
 	ActivationLimit     int       `json:"activationLimit"`
