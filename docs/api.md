@@ -110,138 +110,23 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 
 种子数据仅首次建库时写入，此后产品由管理后台维护（见第 7 节）。
 
-## 4.1 检查更新（客户端用）
+## 4.1 客户端接口（检查更新 / 授权 / 埋点）
 
-`GET /api/v1/apps/{slug}/latest?platform=windows&channel=stable`（参数缺省 windows / stable）
+以下端点供上架到软糖铺的桌面应用（wails 客户端）调用，**完整请求 / 响应 / 错误码与客户端
+行为约定已移至 `docs/api-for-app/`**（应用接入文档目录）：
 
-响应 `200`：
-
-```json
-{
-  "appSlug": "sujiya",
-  "version": "1.2.10",
-  "platform": "windows",
-  "channel": "stable",
-  "sourceType": "oss_cdn",
-  "downloadUrl": "https://cdn.example.com/sujiya/1.2.10/setup.exe",
-  "notes": "修复若干问题",
-  "forceUpdate": false,
-  "publishedAt": "2026-08-11T12:00:00+08:00"
-}
-```
-
-`sourceType` 是下载源策略：`github` 或 `oss_cdn`，未指定时默认 `oss_cdn`。
-客户端只消费 `downloadUrl`，不需要理解下载源策略；管理后台用 `sourceType` 区分
-GitHub Release 外链与 OSS+CDN 下载地址。
-
-无已发布版本返回 `404 VERSION_NOT_FOUND`。版本取该 slug+平台+通道下号最大者（约定纯数字版本号，如 `1.2.10`）。
-
-## 4.2 客户端激活（Ed25519 授权）
-
-`POST /api/v1/apps/{slug}/activate`
-
-请求：
-
-```json
-{ "code": "SDX4-K9TP-2M7Q-W3HZ", "deviceId": "machine-hash-00000001", "level": "pro", "email": "buyer@example.com" }
-```
-
-`level` 可省略，省略时使用激活码所属等级。`email` 必填，须与激活码所属订单的购买邮箱一致
-（大小写不敏感）；不匹配返回 `403 EMAIL_MISMATCH`。成功 `200` 返回 Ed25519 签名的 JWT：
-
-```json
-{
-  "license": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9...",
-  "expiresAt": "2026-09-14T12:00:00+08:00",
-  "appSlug": "sujiya",
-  "level": "pro",
-  "levelLabel": "专业版",
-  "deviceId": "machine-hash-00000001"
-}
-```
-
-JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/iat/exp`，由对应应用对应等级的 Ed25519 私钥签名。`email` 为购买邮箱（规范化小写），激活与续验的双凭证之一。
-
-## 4.3 客户端在线续验
-
-`POST /api/v1/apps/{slug}/verify`
-
-请求：
-
-```json
-{ "deviceId": "machine-hash-00000001", "license": "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9...", "email": "buyer@example.com" }
-```
-
-`email` 必填，须与令牌内 `email` claim 一致（大小写不敏感）；令牌未绑定邮箱或邮箱不匹配返回 `403 EMAIL_MISMATCH`（旧版无邮箱令牌需重新激活）。成功 `200`：
-
-```json
-{ "valid": true, "license": "新令牌", "expiresAt": "2026-09-14T12:00:00+08:00" }
-```
-
-服务端会用应用公钥验签，并确认激活码有效且该设备仍绑定；通过后签发新令牌延长离线宽限期。
-
-## 4.4 客户端注销激活
-
-`POST /api/v1/apps/{slug}/deactivate`
-
-请求：
-
-```json
-{ "code": "SDX4-K9TP-2M7Q-W3HZ", "deviceId": "machine-hash-00000001", "email": "buyer@example.com" }
-```
-
-`email` 必填，须与激活码所属订单的购买邮箱一致（大小写不敏感），不匹配返回 `403 EMAIL_MISMATCH`。
-成功 `200`：
-
-```json
-{ "unbound": true }
-```
-
-服务端解绑该设备并释放一个可用次数，之后该设备的旧令牌在线续验将被拒绝（`401 DEVICE_NOT_ACTIVATED`）。
-接口幂等：设备已解绑时同样返回 `200 { "unbound": true }`，便于客户端网络重试。
-激活码已拉黑（退款/补发）或订单非 `paid` 时返回 `422 CDK_UNAVAILABLE`（黑名单不可解除）。
-
-## 4.5 应用埋点上报（预留）
-
-`POST /api/v1/apps/{slug}/analytics`
-
-客户端按各应用自己的协议上报埋点。路由只负责把请求按 `appSlug` 分发给
-`internal/analytics` 中注册的组件；当前内置 image-viewer 会话统计组件，
-暂时只解析并打印日志，不落库。
-
-image-viewer 当前负载：
-
-```json
-{
-  "deviceId": "b8bb5843-a257-4519-8860-2e4dfe0801fe",
-  "licenseStatus": "pro",
-  "version": "0.3.3",
-  "os": "Windows 11 Pro (build 26100)",
-  "arch": "x86_64",
-  "sessionStart": 1750000000,
-  "sessionEnd": 1750003600,
-  "imagesViewed": 128,
-  "uniqueImages": 42,
-  "formats": { "jpg": 90, "png": 30, "gif": 5, "cr2": 3 },
-  "foldersViewed": 2,
-  "cacheLevel": 2
-}
-```
-
-成功 `200`：
-
-```json
-{ "ok": true }
-```
-
-| 错误 | 状态码 | 场景 |
+| 端点 | 说明 | 接入文档 |
 |---|---|---|
-| `APP_NOT_FOUND` | 404 | slug 不存在或已下架 |
-| `INVALID_ANALYTICS` | 400 | 请求体不是 JSON 对象或读取失败 |
-| `PAYLOAD_TOO_LARGE` | 413 | 单次埋点超过 1MB |
-| `ANALYTICS_PROCESSING_FAILED` | 502 | 已注册的解析组件处理失败 |
+| `GET /api/v1/apps/{slug}/latest?platform=&channel=` | 检查更新：返回该平台+通道下号最大版本（纯数字分段版本号），无版本 `404 VERSION_NOT_FOUND` | `docs/api-for-app/client-update.md` |
+| `POST /api/v1/apps/{slug}/activate` | 激活：激活码 + 购买邮箱双凭证，返回 Ed25519 签名 JWT | `docs/api-for-app/client-license.md` |
+| `POST /api/v1/apps/{slug}/verify` | 在线续验：验签旧令牌并签发新令牌延长离线宽限期 | `docs/api-for-app/client-license.md` |
+| `POST /api/v1/apps/{slug}/deactivate` | 注销激活：解绑设备并释放可用次数，幂等 | `docs/api-for-app/client-license.md` |
+| `POST /api/v1/apps/{slug}/analytics` | 埋点上报（预留）：按 appSlug 分发给 `internal/analytics` 注册组件，当前只打印日志不落库 | `docs/api-for-app/client-analytics.md` |
 
-新增应用时，不需要改路由：实现 `internal/analytics.Component` 并在 `main.go`
+JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/iat/exp`，
+由对应应用对应等级的 Ed25519 私钥签名；`email` 为购买邮箱（规范化小写），激活与续验的双凭证之一。
+
+埋点侧新增应用不需要改路由：实现 `internal/analytics.Component` 并在 `main.go`
 调用 `server.Analytics.Register("app-slug", component)` 即可；未注册的应用会走默认日志组件。
 
 ## 5. 模拟回调端点（仅 mock 渠道）

@@ -11,9 +11,9 @@
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
 | `docs/tracking-design.md` | 应用埋点上报与解析设计（已实现最小接收版本；完整解析/落库未实现） |
-| `docs/client-license.md` | 客户端授权接口文档（激活 / 验证 / 注销激活，给各 wails 应用接入用） |
-| `docs/api.md` | API 契约（订单、支付、产品、管理后台、检查更新） |
-| `docs/授权后端-Go多应用多Key方案.md` | 激活系统架构（每应用独立 Ed25519 keypair，已确认；实现待启动） |
+| `docs/api-for-app/` | **应用接入文档目录**（给需要上架到软糖铺的 wails 应用）：`README.md` 接入总览与上架准备、`client-license.md` 授权激活/续验/注销、`client-update.md` 检查更新、`client-analytics.md` 埋点上报 |
+| `docs/api.md` | API 契约（订单、支付、产品、管理后台；客户端接口为索引，细节在 `docs/api-for-app/`） |
+| ~~`docs/授权后端-Go多应用多Key方案.md`~~ | 方案文档已在 Ed25519 后端实现完成时删除（161d8ee），实现以代码与 `docs/api-for-app/client-license.md` 为准 |
 | `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
 | `docker-compose.yml` | 本地开发 PostgreSQL |
 | `scripts/` | 开发辅助（`dev.ps1` 一键启停环境、TOTP 动态码打印、管理端 e2e 验证脚本） |
@@ -87,6 +87,7 @@
 - 版本比较按数字分段（约定纯数字版本号，如 1.2.10 > 1.9.0）
 - 桌面客户端接入协议见共识第 4 节（启动检查、弹窗提示、手动下载、不做静默更新）
 - 下载源策略：版本发布支持 `github` / `oss_cdn` 两种 `sourceType`，API 统一返回 `downloadUrl`，客户端无感切换
+- 客户端检查更新接入文档：`docs/api-for-app/client-update.md`
 - 修复管理后台发布新版本表单：版本号/平台/通道三列在窄卡片下不再溢出背景面板，窄屏自动切换为单列
 
 ### 2.6 基础设施与验证
@@ -101,7 +102,7 @@
 - `POST /api/v1/apps/:slug/analytics`：统一接收应用埋点，按 appSlug 分发到 `internal/analytics` 注册表
 - 组件接口 `analytics.Component`：后续新应用只需注册自定义解析组件，无需改路由
 - image-viewer 小组件：按现有会话统计负载解析，当前只打印日志，不落库
-- 契约与错误码见 `docs/api.md` 第 4.5 节
+- 契约与错误码见 `docs/api-for-app/client-analytics.md`
 
 ### 2.8 激活码 + 邮箱双凭证鉴权
 
@@ -113,9 +114,26 @@
 - **退款拉黑**：退款/补发作废时记录拉黑时间与原因（`revoked_at` / `revoke_reason`，`refund`=退款拉黑 / `replace`=补发换码），并**同步解绑该订单全部设备**（Postgres 单事务）；管理后台 activations 展示黑名单信息；被拉黑激活码激活被拒（`422 CDK_UNAVAILABLE`）、续验被拒（`401 CDK_REVOKED`）、注销激活被拒（`422 CDK_UNAVAILABLE`）；黑名单不可解除
 - **注销激活**（`POST /api/v1/apps/:slug/deactivate`，双凭证扩展）：客户端提交 `code + deviceId + email`，邮箱匹配后解绑设备并释放可用次数；幂等返回 `200 { "unbound": true }`；解绑后该设备旧令牌在线续验被拒（`401 DEVICE_NOT_ACTIVATED`）
 - **续验顺序**：先 Ed25519 验签再比对邮箱 claim，避免凭错误码差异探测伪造令牌内容
-- **客户端接口文档**：`docs/client-license.md`（激活 / 验证 / 注销激活的请求、响应、错误码表、离线验签与接入流程，面向各 wails 应用）
+- **客户端接口文档**：`docs/api-for-app/client-license.md`（激活 / 验证 / 注销激活的请求、响应、错误码表、离线验签与接入流程，面向各 wails 应用）
 - **决策**：不支持激活码转赠（用户确认可接受）；存量已激活设备需重新激活一次（客户端升级时引导）
 - 需求与过程记录见 `.scratch/activation-email-auth/spec.md`；双轴 code review（Standards/Spec）与修复记录见 `.scratch/activation-email-auth/code-review.md`；测试覆盖见 `internal/api/license_test.go`
+
+### 2.9 ✅ 应用接入文档目录（docs/api-for-app/）
+
+- **定位**：`docs/api-for-app/` 是**给需要上架到软糖铺的应用（wails 客户端）准备的接入文档目录**，
+  只描述客户端要调用的接口与行为约定；商店前后端之间的完整契约仍在 `docs/api.md`
+- 原先散在 `docs/api.md` 4.1–4.5 节的客户端接口细节（检查更新、激活/续验/注销、埋点上报）
+  迁出为独立文档，`docs/api.md` 改为一张索引表指向本目录
+- 目录内容（均已与代码实现逐一核对）：
+  - `README.md`：接入总览 —— 四组能力导航、通用约定（Base URL / 错误结构）、上架前准备
+    （slug / 等级公钥 / 版本发布 / 埋点协议）、接入流程建议
+  - `client-license.md`：授权激活 / 续验 / 注销（原 `docs/client-license.md` 迁入）
+  - `client-update.md`：检查更新 `GET /apps/{slug}/latest`（新增，含参数表、错误码、
+    「提示而非静默更新 / 失败不阻断启动」行为约定）
+  - `client-analytics.md`：埋点上报 `POST /apps/{slug}/analytics`（新增，含 image-viewer
+    负载示例、1MB 限制、错误码、「失败不影响应用功能」约定）
+- 同步清理：文档索引中已删除的 `授权后端-Go多应用多Key方案.md` 条目用删除线标识；
+  全部指向旧路径 `docs/client-license.md` 的引用改为新路径
 
 ## 3. 当前本地运行方式
 
