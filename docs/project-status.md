@@ -28,7 +28,7 @@
 | 虎皮椒支付 + 自动发 CDK | ✅ 代码完成 | 下单/验签/结算/发卡全链路；虎皮椒实现待真实商户号实测 |
 | 管理后台（上架、发卡、订单、退款、版本发布、设备解绑） | ✅ 已完成 | 含 Ed25519 多级密钥与设备绑定管理 |
 | 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源；OSS 直传上传待做 |
-| 邮件送达 CDK | 🟡 通道完成 | SMTP 抽象层就绪，当前为 console 打印，未接真实邮箱 |
+| 邮件送达 CDK | ✅ 代码完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；待真实授权码实测（`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权 |
 | 应用埋点接收接口（预留） | ✅ 基础版完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；解析/落库未做 |
@@ -188,7 +188,7 @@ go build -o .dev/backend.exe .
 | 事项 | 说明 |
 |---|---|
 | 虎皮椒商户号 | 下单参数、回调验签、退款接口均按公开文档编写，须小额订单实测后切换 `PAYMENT_PROVIDER=hupijiao` |
-| QQ 邮箱 SMTP | 配置 `SMTP_USER`/`SMTP_PASS`（授权码）切 `MAIL_PROVIDER=smtp`，实测送达与垃圾箱率 |
+| QQ 邮箱 SMTP | 配置 `SMTP_USER`/`SMTP_PASS`（授权码，非登录密码）切 `MAIL_PROVIDER=smtp`；实测用 `go run ./scripts/mailtest <收件邮箱>` 一条命令验证送达与垃圾箱率；实现含 10s 超时与 RFC 2047 中文主题编码 |
 | OSS + CDN 直传 | 共识要求管理后台直传安装包、数据库只存元信息；已支持 OSS+CDN 下载地址，直传上传能力未实现 |
 | 占位信息替换 | 支持邮箱（现 `support@example.com`）、ICP 备案号、产品真实截图（现为 CSS 模拟窗口）与真实下载地址 |
 

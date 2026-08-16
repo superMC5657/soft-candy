@@ -2,12 +2,20 @@ package mail
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
+	"mime"
+	"net"
 	"net/smtp"
+	"strings"
+	"time"
 )
 
+// smtpDialTimeout 单次 SMTP 会话（连接+对话）的最坏耗时上限。
+// 发邮件在支付回调路径是同步调用，网络故障必须有限时间内返回。
+const smtpDialTimeout = 10 * time.Second
+
 // SMTPSender 走标准 SMTP（QQ 邮箱：smtp.qq.com:587 + STARTTLS + 授权码）。
-// net/smtp 会在服务端宣告 STARTTLS 时自动启用加密。
 type SMTPSender struct {
 	Host string
 	Port string
@@ -18,15 +26,66 @@ type SMTPSender struct {
 
 func (s *SMTPSender) Name() string { return "smtp" }
 
-func (s *SMTPSender) Send(_ context.Context, to, subject, body string) error {
-	addr := s.Host + ":" + s.Port
-	auth := smtp.PlainAuth("", s.User, s.Pass, s.Host)
-
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
-		s.From, to, subject, body)
-
-	if err := smtp.SendMail(addr, auth, s.From, []string{to}, []byte(msg)); err != nil {
-		return fmt.Errorf("SMTP 发送失败: %w", err)
+func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
+	addr := net.JoinHostPort(s.Host, s.Port)
+	dialer := net.Dialer{Timeout: smtpDialTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("SMTP 连接失败: %w", err)
 	}
-	return nil
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(smtpDialTimeout))
+
+	client, err := smtp.NewClient(conn, s.Host)
+	if err != nil {
+		return fmt.Errorf("SMTP 握手失败: %w", err)
+	}
+	defer client.Close()
+
+	// 服务端宣告 STARTTLS 时立即升级加密（对齐 smtp.SendMail 内部行为）。
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(tlsConfig(s.Host)); err != nil {
+			return fmt.Errorf("SMTP STARTTLS 失败: %w", err)
+		}
+	}
+	auth := smtp.PlainAuth("", s.User, s.Pass, s.Host)
+	if err := client.Auth(auth); err != nil {
+		return fmt.Errorf("SMTP 认证失败（检查授权码）: %w", err)
+	}
+	if err := client.Mail(s.From); err != nil {
+		return fmt.Errorf("SMTP MAIL 失败: %w", err)
+	}
+	if err := client.Rcpt(to); err != nil {
+		return fmt.Errorf("SMTP RCPT 失败: %w", err)
+	}
+	w, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("SMTP DATA 失败: %w", err)
+	}
+	msg := buildMessage(s.From, to, subject, body)
+	if _, err := w.Write(msg); err != nil {
+		return fmt.Errorf("SMTP 写入报文失败: %w", err)
+	}
+	if err := w.Close(); err != nil {
+		return fmt.Errorf("SMTP 提交报文失败: %w", err)
+	}
+	return client.Quit()
+}
+
+// tlsConfig STARTTLS 升级用：按主机名校验服务器证书。
+func tlsConfig(host string) *tls.Config {
+	return &tls.Config{ServerName: host}
+}
+
+// buildMessage 构造 RFC 5322 报文；Subject 做 RFC 2047 编码，中文主题全客户端可显示。
+func buildMessage(from, to, subject, body string) []byte {
+	headers := strings.Join([]string{
+		"From: " + from,
+		"To: " + to,
+		"Subject: " + mime.QEncoding.Encode("UTF-8", subject),
+		"MIME-Version: 1.0",
+		"Content-Type: text/plain; charset=UTF-8",
+		"",
+	}, "\r\n")
+	return []byte(headers + "\r\n" + body)
 }
