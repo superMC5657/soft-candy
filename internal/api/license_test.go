@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"soft-candy/internal/auth"
 	"soft-candy/internal/config"
 	"soft-candy/internal/license"
 	"soft-candy/internal/mail"
@@ -16,7 +18,19 @@ import (
 	"soft-candy/internal/store"
 )
 
-func TestActivateAndVerifyLicense(t *testing.T) {
+type licenseFixture struct {
+	st         *store.MemoryStore
+	srv        *Server
+	router     *gin.Engine
+	order      *store.Order
+	publicPEM  string
+	privatePEM string
+}
+
+// setupLicenseFixture 搭建通用脚手架：sujiya 应用 + pro 等级（Ed25519 密钥对）
+// + buyer@example.com 已支付订单 + 指定激活码（可用次数同订单），并注册好路由。
+func setupLicenseFixture(t *testing.T, orderNo, cdkCode string, maxUses int) *licenseFixture {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	st := store.NewMemoryStore()
 	ctx := t.Context()
@@ -42,16 +56,15 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 		t.Fatalf("CreateLicenseLevel: %v", err)
 	}
 
-	const buyerEmail = "buyer@example.com"
 	order := &store.Order{
-		OrderNo:         "TESTORDER000001",
+		OrderNo:         orderNo,
 		AppID:           app.ID,
 		AppSlug:         app.Slug,
 		AppName:         app.Name,
-		Email:           buyerEmail,
+		Email:           "buyer@example.com",
 		Price:           app.Price,
 		Status:          "pending",
-		ActivationLimit: 1,
+		ActivationLimit: maxUses,
 		LicenseLevel:    "pro",
 	}
 	if err := st.CreateOrder(ctx, order); err != nil {
@@ -60,20 +73,38 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	if err := st.MarkOrderPaid(ctx, order.OrderNo); err != nil {
 		t.Fatalf("MarkOrderPaid: %v", err)
 	}
-	if err := st.CreateCDK(ctx, order.ID, app.ID, "ABCD-EFGH-JKMN-PQRS", "pro", 1); err != nil {
+	if err := st.CreateCDK(ctx, order.ID, app.ID, cdkCode, "pro", maxUses); err != nil {
 		t.Fatalf("CreateCDK: %v", err)
 	}
 
 	srv := NewServer(&config.Config{SiteBaseURL: "http://example.com"}, st, &pay.MockProvider{}, &mail.ConsoleSender{})
 	router := gin.New()
 	srv.Register(router)
+	return &licenseFixture{st: st, srv: srv, router: router, order: order, publicPEM: publicPEM, privatePEM: privatePEM}
+}
 
+// enableAdminAuth 为 fixture 开启后台鉴权并返回登录令牌。
+func enableAdminAuth(t *testing.T, srv *Server) string {
+	t.Helper()
+	srv.Auth = auth.NewAuthenticator("devpassword", "", false, []byte("test-secret"), time.Hour)
+	token, ok := srv.Auth.Login("devpassword", "")
+	if !ok {
+		t.Fatal("admin login failed")
+	}
+	return token
+}
+
+func TestActivateAndVerifyLicense(t *testing.T) {
+	f := setupLicenseFixture(t, "TESTORDER000001", "ABCD-EFGH-JKMN-PQRS", 1)
+
+	const buyerEmail = "buyer@example.com"
+	const cdkCode = "ABCD-EFGH-JKMN-PQRS"
 	const device1 = "machine-00000001"
 	const device2 = "machine-00000002"
 
 	// 1. 邮箱匹配 → 激活成功，claims 内嵌邮箱。
-	res := doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
-		"code":     "ABCD-EFGH-JKMN-PQRS",
+	res := doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+		"code":     cdkCode,
 		"deviceId": device1,
 		"level":    "pro",
 		"email":    buyerEmail,
@@ -94,7 +125,7 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	if activated.AppSlug != "sujiya" || activated.Level != "pro" || activated.DeviceID != device1 {
 		t.Fatalf("unexpected activate response: %+v", activated)
 	}
-	claims, err := license.Verify(publicPEM, activated.License)
+	claims, err := license.Verify(f.publicPEM, activated.License)
 	if err != nil {
 		t.Fatalf("verify issued JWT: %v", err)
 	}
@@ -106,8 +137,8 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	}
 
 	// 2. 邮箱不匹配 → 403 EMAIL_MISMATCH（所有激活一律强制，含已绑定设备）。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
-		"code":     "ABCD-EFGH-JKMN-PQRS",
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+		"code":     cdkCode,
 		"deviceId": device1,
 		"email":    "attacker@example.com",
 	})
@@ -116,8 +147,8 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	}
 
 	// 3. 同一设备重复激活，邮箱大小写/空格规范化后应幂等成功。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
-		"code":     "ABCD-EFGH-JKMN-PQRS",
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+		"code":     cdkCode,
 		"deviceId": device1,
 		"email":    "  Buyer@Example.COM ",
 	})
@@ -126,8 +157,8 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	}
 
 	// 4. 单码可用次数=1，第二台设备（邮箱正确）应被拒绝。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
-		"code":     "ABCD-EFGH-JKMN-PQRS",
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+		"code":     cdkCode,
 		"deviceId": device2,
 		"email":    buyerEmail,
 	})
@@ -136,7 +167,7 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	}
 
 	// 5. 在线续验带正确邮箱 → 返回新令牌。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
 		"deviceId": device1,
 		"license":  activated.License,
 		"email":    buyerEmail,
@@ -156,7 +187,7 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	}
 
 	// 6. 在线续验邮箱不匹配 → 403 EMAIL_MISMATCH。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
 		"deviceId": device1,
 		"license":  activated.License,
 		"email":    "other@example.com",
@@ -166,11 +197,11 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	}
 
 	// 7. 旧版令牌（无 email claim）续验 → 403 EMAIL_MISMATCH，提示重新激活。
-	oldToken, err := license.Sign(privatePEM, license.Claims{
+	oldToken, err := license.Sign(f.privatePEM, license.Claims{
 		Issuer:    license.Issuer,
 		Audience:  "sujiya",
-		Subject:   "ABCD-EFGH-JKMN-PQRS",
-		Code:      "ABCD-EFGH-JKMN-PQRS",
+		Subject:   cdkCode,
+		Code:      cdkCode,
 		AppSlug:   "sujiya",
 		Level:     "pro",
 		DeviceID:  device1,
@@ -181,7 +212,7 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign old-style license: %v", err)
 	}
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
 		"deviceId": device1,
 		"license":  oldToken,
 		"email":    buyerEmail,
@@ -192,63 +223,15 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 }
 
 func TestDeactivateLicense(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	st := store.NewMemoryStore()
-	ctx := t.Context()
-
-	app, err := st.GetAppBySlug(ctx, "sujiya")
-	if err != nil {
-		t.Fatalf("GetAppBySlug: %v", err)
-	}
-	publicPEM, privatePEM, err := license.GenerateKeyPair()
-	if err != nil {
-		t.Fatalf("GenerateKeyPair: %v", err)
-	}
-	level := &store.LicenseLevel{
-		AppSlug:    app.Slug,
-		Name:       "pro",
-		Label:      "专业版",
-		PublicKey:  publicPEM,
-		PrivateKey: privatePEM,
-		Features:   []string{"pro", "ocr"},
-		Enabled:    true,
-	}
-	if err := st.CreateLicenseLevel(ctx, level); err != nil {
-		t.Fatalf("CreateLicenseLevel: %v", err)
-	}
+	f := setupLicenseFixture(t, "TESTORDER000002", "WXYZ-ABCD-EFGH-JKMN", 1)
 
 	const buyerEmail = "buyer@example.com"
+	const cdkCode = "WXYZ-ABCD-EFGH-JKMN"
 	const device1 = "machine-00000001"
 	const device2 = "machine-00000002"
-	order := &store.Order{
-		OrderNo:         "TESTORDER000002",
-		AppID:           app.ID,
-		AppSlug:         app.Slug,
-		AppName:         app.Name,
-		Email:           buyerEmail,
-		Price:           app.Price,
-		Status:          "pending",
-		ActivationLimit: 1,
-		LicenseLevel:    "pro",
-	}
-	if err := st.CreateOrder(ctx, order); err != nil {
-		t.Fatalf("CreateOrder: %v", err)
-	}
-	if err := st.MarkOrderPaid(ctx, order.OrderNo); err != nil {
-		t.Fatalf("MarkOrderPaid: %v", err)
-	}
-	if err := st.CreateCDK(ctx, order.ID, app.ID, "WXYZ-ABCD-EFGH-JKMN", "pro", 1); err != nil {
-		t.Fatalf("CreateCDK: %v", err)
-	}
 
-	srv := NewServer(&config.Config{SiteBaseURL: "http://example.com"}, st, &pay.MockProvider{}, &mail.ConsoleSender{})
-	router := gin.New()
-	srv.Register(router)
-
-	const cdkCode = "WXYZ-ABCD-EFGH-JKMN"
-
-	// 0. 预激活 device1，占用唯一可用次数。
-	res := doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+	// 0. 预激活 device1，占用唯一可用次数，留存旧令牌供第 3 步续验。
+	res := doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
 		"code":     cdkCode,
 		"deviceId": device1,
 		"email":    buyerEmail,
@@ -256,9 +239,15 @@ func TestDeactivateLicense(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("pre-activate status=%d body=%s", res.Code, res.Body.String())
 	}
+	var activated struct {
+		License string `json:"license"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &activated); err != nil {
+		t.Fatalf("decode pre-activate: %v", err)
+	}
 
 	// 1. 邮箱不匹配 → 403 EMAIL_MISMATCH，不释放任何绑定。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/deactivate", map[string]any{
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/deactivate", map[string]any{
 		"code":     cdkCode,
 		"deviceId": device1,
 		"email":    "attacker@example.com",
@@ -268,7 +257,7 @@ func TestDeactivateLicense(t *testing.T) {
 	}
 
 	// 2. 正确双凭证解绑 → 200 unbound:true，可用次数释放。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/deactivate", map[string]any{
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/deactivate", map[string]any{
 		"code":     cdkCode,
 		"deviceId": device1,
 		"email":    "  Buyer@Example.COM ", // 大小写/空格规范化
@@ -277,9 +266,18 @@ func TestDeactivateLicense(t *testing.T) {
 		t.Fatalf("deactivate status=%d body=%s", res.Code, res.Body.String())
 	}
 
-	// 3. 解绑后该设备续验被拒绝（DEVICE_NOT_ACTIVATED）。
-	//    重新激活拿到令牌后再验证，避免直接依赖旧令牌。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+	// 3. 解绑后旧令牌在线续验被拒（401 DEVICE_NOT_ACTIVATED）。
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
+		"deviceId": device1,
+		"license":  activated.License,
+		"email":    buyerEmail,
+	})
+	if res.Code != http.StatusUnauthorized || !bytes.Contains(res.Body.Bytes(), []byte("DEVICE_NOT_ACTIVATED")) {
+		t.Fatalf("verify after unbind status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// 4. 重新激活拿到新令牌（可用次数已释放）。
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
 		"code":     cdkCode,
 		"deviceId": device1,
 		"email":    buyerEmail,
@@ -293,12 +291,12 @@ func TestDeactivateLicense(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &reactivated); err != nil {
 		t.Fatalf("decode re-activate: %v", err)
 	}
-	if _, err := license.Verify(publicPEM, reactivated.License); err != nil {
+	if _, err := license.Verify(f.publicPEM, reactivated.License); err != nil {
 		t.Fatalf("re-issued license invalid: %v", err)
 	}
 
-	// 4. 幂等：再次解绑同一设备 → 仍 200 unbound:true。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/deactivate", map[string]any{
+	// 5. 幂等：再次解绑同一设备 → 仍 200 unbound:true。
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/deactivate", map[string]any{
 		"code":     cdkCode,
 		"deviceId": device1,
 		"email":    buyerEmail,
@@ -307,8 +305,8 @@ func TestDeactivateLicense(t *testing.T) {
 		t.Fatalf("idempotent deactivate status=%d body=%s", res.Code, res.Body.String())
 	}
 
-	// 5. 解绑后新设备可激活（可用次数已释放）。
-	res = doJSON(t, router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+	// 6. 解绑后新设备可激活（可用次数已释放）。
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
 		"code":     cdkCode,
 		"deviceId": device2,
 		"email":    buyerEmail,

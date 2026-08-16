@@ -214,6 +214,7 @@ Content-Type: application/json
 | 422 | `INVALID_REQUEST` / `INVALID_CDK` / `INVALID_DEVICE_ID` / `INVALID_EMAIL` | 请求体或字段格式问题 |
 | 404 | `CDK_NOT_FOUND` | 激活码不存在 |
 | 422 | `APP_MISMATCH` | 激活码不属于当前应用 |
+| 422 | `CDK_UNAVAILABLE` | 激活码已拉黑（退款/补发）或订单非已支付，黑名单不可解除 |
 | 403 | `EMAIL_MISMATCH` | 激活码与邮箱不匹配 |
 
 ### 客户端行为约定

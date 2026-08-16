@@ -350,11 +350,25 @@ func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order,
 	return orders, total, rows.Err()
 }
 
-func (s *PostgresStore) RevokeCDKsByOrder(ctx context.Context, orderID int64, reason string) error {
-	_, err := s.pool.Exec(ctx,
+func (s *PostgresStore) RevokeCDKsByOrder(ctx context.Context, orderID int64, reason RevokeReason) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// 作废即解绑：单事务内作废订单下所有激活码并清掉其全部设备绑定（退款串联第 6 节）。
+	if _, err := tx.Exec(ctx,
 		`UPDATE cdks SET revoked = TRUE, revoke_reason = $2, revoked_at = now() WHERE order_id = $1`,
-		orderID, reason)
-	return err
+		orderID, string(reason)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM activations WHERE cdk_id IN (SELECT id FROM cdks WHERE order_id = $1)`,
+		orderID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *PostgresStore) MarkOrderRefunded(ctx context.Context, orderNo string) error {

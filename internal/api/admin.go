@@ -254,7 +254,7 @@ func (s *Server) adminReissueCDK(c *gin.Context) {
 		s.serverError(c, err)
 		return
 	}
-	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID, "replace"); err != nil { // 补发：原码作废换新码
+	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID, store.RevokeReasonReplace); err != nil { // 补发：原码作废换新码
 		s.serverError(c, err)
 		return
 	}
@@ -282,7 +282,7 @@ func (s *Server) adminReissueCDK(c *gin.Context) {
 }
 
 // adminRefund 一键退款链（共识第 6 节）：
-// 渠道退款 → 作废 CDK（设备解绑随激活系统落地）→ 订单置 refunded。
+// 渠道退款 → 作废 CDK 并解绑全部设备 → 订单置 refunded。
 func (s *Server) adminRefund(c *gin.Context) {
 	ctx := c.Request.Context()
 	orderNo := c.Param("orderNo")
@@ -305,7 +305,7 @@ func (s *Server) adminRefund(c *gin.Context) {
 		s.apiError(c, http.StatusBadGateway, "REFUND_FAILED", "渠道退款失败，未变更订单状态："+err.Error())
 		return
 	}
-	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID, "refund"); err != nil { // 退款：激活码拉黑
+	if err := s.Store.RevokeCDKsByOrder(ctx, order.ID, store.RevokeReasonRefund); err != nil { // 退款：激活码拉黑并解绑设备
 		s.serverError(c, err)
 		return
 	}

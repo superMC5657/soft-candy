@@ -85,6 +85,14 @@ type CDK struct {
 	Email        string // 购买邮箱，来自所属订单，激活时用于双凭证校验
 }
 
+// RevokeReason 激活码拉黑原因，词汇表集中在两个命名常量上
+type RevokeReason string
+
+const (
+	RevokeReasonRefund  RevokeReason = "refund"  // 退款拉黑
+	RevokeReasonReplace RevokeReason = "replace" // 补发换码，原码作废
+)
+
 type Activation struct {
 	ID           int64      `json:"id"`
 	CDKID        int64      `json:"cdkId"`
@@ -136,9 +144,9 @@ type Store interface {
 	CreateApp(ctx context.Context, app *App) error
 	UpdateApp(ctx context.Context, app *App) error // 按 slug 更新（含上下架）并整体替换 features
 	ListOrders(ctx context.Context, f OrderFilter) ([]Order, int, error)
-	// RevokeCDKsByOrder 作废订单下所有激活码并记录原因：
-	// reason=refund（退款拉黑）或 replace（补发换码，原码作废）
-	RevokeCDKsByOrder(ctx context.Context, orderID int64, reason string) error
+	// RevokeCDKsByOrder 作废订单下所有激活码并记录原因，同时解绑其全部设备绑定
+	// （共识第 6 节退款串联；replace 补发换码时旧码绑定一并清退）。
+	RevokeCDKsByOrder(ctx context.Context, orderID int64, reason RevokeReason) error
 	MarkOrderRefunded(ctx context.Context, orderNo string) error
 
 	// 版本分发（共识第 4 节）

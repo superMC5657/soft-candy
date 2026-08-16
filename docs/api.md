@@ -199,6 +199,7 @@ JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/i
 
 服务端解绑该设备并释放一个可用次数，之后该设备的旧令牌在线续验将被拒绝（`401 DEVICE_NOT_ACTIVATED`）。
 接口幂等：设备已解绑时同样返回 `200 { "unbound": true }`，便于客户端网络重试。
+激活码已拉黑（退款/补发）或订单非 `paid` 时返回 `422 CDK_UNAVAILABLE`（黑名单不可解除）。
 
 ## 4.5 应用埋点上报（预留）
 
@@ -302,7 +303,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架、激活次数与默认授权等级；slug 不可改） |
 | `GET` | `/admin/orders?status=&email=&limit=&offset=` | 订单分页列表，返回 `{ orders, total }` |
 | `POST` | `/admin/orders/{orderNo}/reissue-cdk` | 补发卡密：作废旧码 → 生成新码 → 邮件补发（仅 `paid`） |
-| `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK → 置 `refunded` → 邮件通知（仅 `paid`） |
+| `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK 并解绑全部设备 → 置 `refunded` → 邮件通知（仅 `paid`） |
 | `GET` | `/admin/apps/{slug}/versions` | 版本发布历史 |
 | `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, sourceType?, downloadUrl, notes?, forceUpdate? }`；`sourceType` 支持 `github` / `oss_cdn`，默认 `oss_cdn`（重复 `409 DUPLICATE_VERSION`） |
 | `GET` | `/admin/apps/{slug}/license-levels` | 该产品的 Ed25519 授权等级（含公私钥 PEM） |
@@ -315,12 +316,12 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `POST` | `/admin/apps/{slug}/activations/{id}/unbind` | 人工解绑设备，释放一个可用次数 |
 
 退款链说明：渠道退款失败（`502 REFUND_FAILED`）时订单保持原状态不变，可重试；
-mock 渠道下退款为本地状态变更（无真实资金流）。退款会作废 CDK 并将激活码拉黑（记录拉黑时间与原因）；
-需要释放单台设备时，可在管理后台激活授权页人工解绑。
+mock 渠道下退款为本地状态变更（无真实资金流）。退款会作废 CDK、拉黑激活码并解绑其全部设备
+（记录拉黑时间与原因，后台激活授权页不再显示这些绑定）；补发换码同样作废旧码并清退其绑定。
 
 黑名单说明：`/admin/apps/{slug}/activations` 的 `cdk` 信息含 `revoked` / `revokedAt`（拉黑时间）/
 `revokeReason`（`refund`=退款拉黑 / `replace`=补发换码）。被拉黑的激活码无法激活（`422 CDK_UNAVAILABLE`），
-已激活设备的在线续验被拒（`401 CDK_REVOKED`）；黑名单不可解除。
+已激活设备的在线续验被拒（`401 CDK_REVOKED`），注销激活同样被拒（`422 CDK_UNAVAILABLE`）；黑名单不可解除。
 
 错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION` / `INVALID_DOWNLOAD_SOURCE`（422）、
 `NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）。

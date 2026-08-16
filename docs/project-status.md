@@ -73,7 +73,7 @@
 - 产品：列表（含下架）、新增、整体更新 + 上下架切换
 - 订单：状态/邮箱筛选分页列表
 - 补发卡密：作废旧码 → 生成新码 → 邮件补发（防掉单）
-- 一键退款：渠道退款 → 作废 CDK → 置 refunded → 邮件通知；渠道失败不变更状态可重试
+- 一键退款：渠道退款 → 作废 CDK 并解绑全部设备 → 置 refunded → 邮件通知；渠道失败不变更状态可重试
 - 版本：发布（版本号/平台/通道/下载地址/说明/强制更新标记）+ 历史列表
 
 **前端 `/admin`**（独立布局，复用全站设计令牌）：登录页 + 侧边栏导航 + 订单 / 产品上架 / 激活授权 / 版本发布四页；令牌存 localStorage，401 自动踢回登录页。
@@ -110,11 +110,12 @@
 - **续验**（`POST /api/v1/apps/:slug/verify`）：请求新增必填 `email`，须与 JWT 内 `email` claim 一致；旧版无邮箱令牌一律拒绝，需用购买邮箱重新激活
 - **JWT**：`Claims` 新增 `email`（规范化小写），Ed25519 签名防篡改，离线验签可读
 - **admin**：`/admin/apps/:slug/activations` 的 cdk 信息带出订单邮箱，便于客服核对
-- **退款拉黑**：退款/补发作废时记录拉黑时间与原因（`revoked_at` / `revoke_reason`，`refund`=退款拉黑 / `replace`=补发换码）；管理后台 activations 展示黑名单信息；被拉黑激活码激活被拒（`422 CDK_UNAVAILABLE`）、续验被拒（`401 CDK_REVOKED`）；黑名单不可解除
+- **退款拉黑**：退款/补发作废时记录拉黑时间与原因（`revoked_at` / `revoke_reason`，`refund`=退款拉黑 / `replace`=补发换码），并**同步解绑该订单全部设备**（Postgres 单事务）；管理后台 activations 展示黑名单信息；被拉黑激活码激活被拒（`422 CDK_UNAVAILABLE`）、续验被拒（`401 CDK_REVOKED`）、注销激活被拒（`422 CDK_UNAVAILABLE`）；黑名单不可解除
 - **注销激活**（`POST /api/v1/apps/:slug/deactivate`，双凭证扩展）：客户端提交 `code + deviceId + email`，邮箱匹配后解绑设备并释放可用次数；幂等返回 `200 { "unbound": true }`；解绑后该设备旧令牌在线续验被拒（`401 DEVICE_NOT_ACTIVATED`）
+- **续验顺序**：先 Ed25519 验签再比对邮箱 claim，避免凭错误码差异探测伪造令牌内容
 - **客户端接口文档**：`docs/client-license.md`（激活 / 验证 / 注销激活的请求、响应、错误码表、离线验签与接入流程，面向各 wails 应用）
 - **决策**：不支持激活码转赠（用户确认可接受）；存量已激活设备需重新激活一次（客户端升级时引导）
-- 需求与过程记录见 `.scratch/activation-email-auth/spec.md`；测试覆盖见 `internal/api/license_test.go`
+- 需求与过程记录见 `.scratch/activation-email-auth/spec.md`；双轴 code review（Standards/Spec）与修复记录见 `.scratch/activation-email-auth/code-review.md`；测试覆盖见 `internal/api/license_test.go`
 
 ## 3. 当前本地运行方式
 

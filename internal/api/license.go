@@ -15,11 +15,16 @@ import (
 
 var cdkRe = regexp.MustCompile(`^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$`)
 
-type activateLicenseReq struct {
+// licenseIdentity 双凭证 + 机器码，activate / deactivate 请求共有字段。
+type licenseIdentity struct {
 	Code     string `json:"code"`
 	DeviceID string `json:"deviceId"`
-	Level    string `json:"level,omitempty"`
 	Email    string `json:"email"`
+}
+
+type activateLicenseReq struct {
+	licenseIdentity
+	Level string `json:"level,omitempty"`
 }
 
 type verifyLicenseReq struct {
@@ -29,9 +34,42 @@ type verifyLicenseReq struct {
 }
 
 type deactivateLicenseReq struct {
-	Code     string `json:"code"`
-	DeviceID string `json:"deviceId"`
-	Email    string `json:"email"`
+	licenseIdentity
+}
+
+// requireCDKCode 规范化激活码并校验格式；失败时已写出 422 响应，调用方直接 return。
+func (s *Server) requireCDKCode(c *gin.Context, raw string) (string, bool) {
+	code := strings.ToUpper(strings.TrimSpace(raw))
+	if !cdkRe.MatchString(code) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_CDK", "激活码格式不正确")
+		return "", false
+	}
+	return code, true
+}
+
+// requireDeviceID 规范化机器码并校验长度；失败时已写出 422 响应，调用方直接 return。
+func (s *Server) requireDeviceID(c *gin.Context, raw string) (string, bool) {
+	deviceID := strings.TrimSpace(raw)
+	if len(deviceID) < 8 || len(deviceID) > 128 {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DEVICE_ID", "机器码长度应为 8-128 位")
+		return "", false
+	}
+	return deviceID, true
+}
+
+// requireEmail 规范化邮箱（小写 + 去空格）并校验格式；失败时已写出 422 响应，调用方直接 return。
+func (s *Server) requireEmail(c *gin.Context, raw string) (string, bool) {
+	email := strings.ToLower(strings.TrimSpace(raw))
+	if !emailRe.MatchString(email) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
+		return "", false
+	}
+	return email, true
+}
+
+// cdkOwnedBy 双凭证校验：请求邮箱（已规范化小写）须与订单购买邮箱大小写不敏感一致。
+func cdkOwnedBy(cdkRecord *store.CDK, email string) bool {
+	return strings.EqualFold(strings.TrimSpace(cdkRecord.Email), email)
 }
 
 // activateLicense 提交激活码与机器码，校验归属、等级与可用次数后签发 Ed25519 JWT。
@@ -43,19 +81,16 @@ func (s *Server) activateLicense(c *gin.Context) {
 		return
 	}
 
-	code := strings.ToUpper(strings.TrimSpace(req.Code))
-	if !cdkRe.MatchString(code) {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_CDK", "激活码格式不正确")
+	code, ok := s.requireCDKCode(c, req.Code)
+	if !ok {
 		return
 	}
-	deviceID := strings.TrimSpace(req.DeviceID)
-	if len(deviceID) < 8 || len(deviceID) > 128 {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DEVICE_ID", "机器码长度应为 8-128 位")
+	deviceID, ok := s.requireDeviceID(c, req.DeviceID)
+	if !ok {
 		return
 	}
-	email := strings.ToLower(strings.TrimSpace(req.Email))
-	if !emailRe.MatchString(email) {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
+	email, ok := s.requireEmail(c, req.Email)
+	if !ok {
 		return
 	}
 
@@ -101,7 +136,7 @@ func (s *Server) activateLicense(c *gin.Context) {
 	}
 
 	// 双凭证鉴权：激活码必须与订单购买邮箱匹配（所有激活一律强制）。
-	if email != strings.ToLower(strings.TrimSpace(cdkRecord.Email)) {
+	if !cdkOwnedBy(cdkRecord, email) {
 		s.apiError(c, http.StatusForbidden, "EMAIL_MISMATCH", "激活码与邮箱不匹配")
 		return
 	}
@@ -143,14 +178,12 @@ func (s *Server) verifyLicense(c *gin.Context) {
 		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
 		return
 	}
-	deviceID := strings.TrimSpace(req.DeviceID)
-	if len(deviceID) < 8 || len(deviceID) > 128 {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DEVICE_ID", "机器码长度应为 8-128 位")
+	deviceID, ok := s.requireDeviceID(c, req.DeviceID)
+	if !ok {
 		return
 	}
-	email := strings.ToLower(strings.TrimSpace(req.Email))
-	if !emailRe.MatchString(email) {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
+	email, ok := s.requireEmail(c, req.Email)
+	if !ok {
 		return
 	}
 
@@ -161,11 +194,6 @@ func (s *Server) verifyLicense(c *gin.Context) {
 	}
 	if claims.AppSlug != c.Param("slug") || claims.DeviceID != deviceID {
 		s.apiError(c, http.StatusUnprocessableEntity, "LICENSE_MISMATCH", "授权令牌与当前设备或应用不匹配")
-		return
-	}
-	// 双凭证鉴权：令牌内邮箱必须与请求邮箱一致；旧令牌（无邮箱）一律拒绝。
-	if claims.Email == "" || !strings.EqualFold(claims.Email, email) {
-		s.apiError(c, http.StatusForbidden, "EMAIL_MISMATCH", "授权令牌未绑定邮箱或与邮箱不匹配，请重新激活")
 		return
 	}
 
@@ -179,8 +207,14 @@ func (s *Server) verifyLicense(c *gin.Context) {
 		s.serverError(c, err)
 		return
 	}
+	// 先验签再消费 claims 内容做判定，避免凭 403/401 差异探测伪造令牌的 claim。
 	if _, err := license.Verify(level.PublicKey, req.License); err != nil {
 		s.apiError(c, http.StatusUnauthorized, "INVALID_SIGNATURE", "授权令牌签名无效")
+		return
+	}
+	// 双凭证鉴权：令牌内邮箱必须与请求邮箱一致；旧令牌（无邮箱）一律拒绝。
+	if claims.Email == "" || !strings.EqualFold(claims.Email, email) {
+		s.apiError(c, http.StatusForbidden, "EMAIL_MISMATCH", "授权令牌未绑定邮箱或与邮箱不匹配，请重新激活")
 		return
 	}
 
@@ -228,19 +262,16 @@ func (s *Server) deactivateLicense(c *gin.Context) {
 		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
 		return
 	}
-	code := strings.ToUpper(strings.TrimSpace(req.Code))
-	if !cdkRe.MatchString(code) {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_CDK", "激活码格式不正确")
+	code, ok := s.requireCDKCode(c, req.Code)
+	if !ok {
 		return
 	}
-	deviceID := strings.TrimSpace(req.DeviceID)
-	if len(deviceID) < 8 || len(deviceID) > 128 {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_DEVICE_ID", "机器码长度应为 8-128 位")
+	deviceID, ok := s.requireDeviceID(c, req.DeviceID)
+	if !ok {
 		return
 	}
-	email := strings.ToLower(strings.TrimSpace(req.Email))
-	if !emailRe.MatchString(email) {
-		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_EMAIL", "邮箱格式不正确")
+	email, ok := s.requireEmail(c, req.Email)
+	if !ok {
 		return
 	}
 
@@ -258,8 +289,13 @@ func (s *Server) deactivateLicense(c *gin.Context) {
 		s.apiError(c, http.StatusUnprocessableEntity, "APP_MISMATCH", "该激活码不属于此应用")
 		return
 	}
+	// 黑名单不可解除：已拉黑 / 非已支付订单的激活码拒绝解绑。
+	if cdkRecord.Revoked || cdkRecord.OrderStatus != "paid" {
+		s.apiError(c, http.StatusUnprocessableEntity, "CDK_UNAVAILABLE", "该激活码已失效，请联系支持")
+		return
+	}
 	// 双凭证鉴权：与激活对称，解绑必须由购买邮箱持有人发起。
-	if email != strings.ToLower(strings.TrimSpace(cdkRecord.Email)) {
+	if !cdkOwnedBy(cdkRecord, email) {
 		s.apiError(c, http.StatusForbidden, "EMAIL_MISMATCH", "激活码与邮箱不匹配")
 		return
 	}

@@ -167,15 +167,23 @@ func (s *MemoryStore) ListOrders(_ context.Context, f OrderFilter) ([]Order, int
 	return filtered[offset:end], total, nil
 }
 
-func (s *MemoryStore) RevokeCDKsByOrder(_ context.Context, orderID int64, reason string) error {
+func (s *MemoryStore) RevokeCDKsByOrder(_ context.Context, orderID int64, reason RevokeReason) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rec, ok := s.cdkByOrder[orderID]; ok {
 		now := time.Now()
 		rec.Revoked = true
 		rec.RevokedAt = &now
-		rec.RevokeReason = reason
+		rec.RevokeReason = string(reason)
 	}
+	// 作废即解绑：清掉该订单（含历史补发旧码，CDKID 均为 order.ID）的全部设备绑定。
+	kept := s.activations[:0]
+	for _, a := range s.activations {
+		if a.CDKID != orderID {
+			kept = append(kept, a)
+		}
+	}
+	s.activations = kept
 	return nil
 }
 

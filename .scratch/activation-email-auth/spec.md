@@ -1,6 +1,6 @@
 # 激活码 + 邮箱双凭证鉴权 ✅
 
-> 状态：已实现
+> 状态：已实现（含 code-review 修复，见 `code-review.md`）
 > 更新日期：2026-08-16
 
 ## 需求
@@ -24,6 +24,12 @@
 - 客户端接入文档 `docs/client-license.md`（激活 / 验证 / 注销激活纯接口文档，含错误码表、离线验签与接入流程）
 - **退款拉黑**：退款后激活码进入黑名单——`cdks` 表新增 `revoked_at`（拉黑时间）+ `revoke_reason`（`refund`=退款拉黑 / `replace`=补发换码，schema.sql 幂等 ALTER 迁移）；管理后台 activations 展示黑名单信息；被拉黑激活码激活被拒（`422 CDK_UNAVAILABLE`）、已激活设备在线续验被拒（`401 CDK_REVOKED`）；黑名单不可解除（用户确认）；测试覆盖退款拉黑/补发换码/拦截行为
 - `docs/api.md` 4.2 / 4.3 / 4.4 节同步更新
+- **Code Review 修复（2026-08-16，详见 `code-review.md`）** ✅：
+  - 退款/补发作废时同步解绑该订单全部设备绑定（`RevokeCDKsByOrder` 语义扩展，Postgres 单事务 UPDATE+DELETE；补全共识「作废 CDK + 解绑设备」串联）
+  - verify 调整为**先 Ed25519 验签再比对邮箱**，避免凭 403/401 差异探测伪造令牌 claim
+  - deactivate 拒绝已拉黑/非 paid 的激活码（`422 CDK_UNAVAILABLE`，与「黑名单不可解除」语义对齐）
+  - `TestDeactivateLicense` 补上此前缺失的「解绑后旧令牌续验 401 DEVICE_NOT_ACTIVATED」断言
+  - 重构：抽取 `requireCDKCode` / `requireDeviceID` / `requireEmail` / `cdkOwnedBy` helper；新增 `store.RevokeReason` 类型与常量；请求结构体共有字段收敛为 `licenseIdentity`；测试脚手架收敛为 `setupLicenseFixture` / `enableAdminAuth`
 
 ## 未完成
 
