@@ -223,7 +223,7 @@ func (s *PostgresStore) CreateCDK(ctx context.Context, orderID, appID int64, cod
 func (s *PostgresStore) GetCDKByCode(ctx context.Context, code string) (*CDK, error) {
 	var c CDK
 	err := s.pool.QueryRow(ctx, `
-		SELECT c.id, c.code, c.app_id, a.slug, c.license_level, c.max_devices, c.revoked, c.revoked_at, c.revoke_reason, o.status, o.email
+		SELECT c.id, c.code, c.app_id, a.slug, c.license_level, c.max_devices, c.revoked, c.revoked_at, COALESCE(c.revoke_reason, ''), o.status, o.email
 		FROM cdks c
 		JOIN apps a ON a.id = c.app_id
 		JOIN orders o ON o.id = c.order_id

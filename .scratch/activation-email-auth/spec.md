@@ -1,7 +1,7 @@
 # 激活码 + 邮箱双凭证鉴权 ✅
 
 > 状态：已实现（含 code-review 修复，见 `code-review.md`）
-> 更新日期：2026-08-16
+> 更新日期：2026-08-17
 
 ## 需求
 
@@ -30,6 +30,7 @@
   - deactivate 拒绝已拉黑/非 paid 的激活码（`422 CDK_UNAVAILABLE`，与「黑名单不可解除」语义对齐）
   - `TestDeactivateLicense` 补上此前缺失的「解绑后旧令牌续验 401 DEVICE_NOT_ACTIVATED」断言
   - 重构：抽取 `requireCDKCode` / `requireDeviceID` / `requireEmail` / `cdkOwnedBy` helper；新增 `store.RevokeReason` 类型与常量；请求结构体共有字段收敛为 `licenseIdentity`；测试脚手架收敛为 `setupLicenseFixture` / `enableAdminAuth`
+- **线上 Bug 修复（2026-08-17）** ✅：未拉黑激活码在线续验（检查更新前置的 verify）报 500——`can't scan into dest[8] (col: revoke_reason): cannot scan NULL into *string`。原因：`revoke_reason` 列可空（无 NOT NULL DEFAULT，未拉黑的码该列为 NULL），而 `GetCDKByCode` 直接扫进 `CDK.RevokeReason string`。修复：`GetCDKByCode` SELECT 改为 `COALESCE(c.revoke_reason, '')`（与 `GetOrderByNo`/`ListOrders` 既有惯例一致）；MemoryStore 不走数据库扫描所以测试未暴露此问题
 
 ## 未完成
 
