@@ -18,7 +18,7 @@ useReveal(products)
   <section class="hero">
     <div class="container">
       <h1 data-reveal>小而精的桌面工具，<br />为你而造。</h1>
-      <p class="sub" data-reveal>独立开发，一次买断，专注把一件事做好。</p>
+      <p class="sub" data-reveal>独立开发，免费下载，专注把一件事做好。</p>
       <a class="btn btn-primary" href="#products" data-reveal>浏览全部产品</a>
     </div>
   </section>

@@ -1,13 +1,14 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { fetchAppBySlug } from '../api/products'
+import { fetchAppBySlug, fetchLatestVersion } from '../api/products'
 import AppWindowMock from '../components/AppWindowMock.vue'
 import { useReveal } from '../composables/useReveal'
 
 const route = useRoute()
 const product = ref(null)
 const loaded = ref(false)
+const latestVersion = ref(null)
 
 // 图片加载失败时回退：封面 → 自动生成的示意窗口，功能配图 → 纯文字布局
 const coverFailed = ref(false)
@@ -17,12 +18,26 @@ function markImageFailed(url) {
   failedImages.value = new Set(failedImages.value).add(url)
 }
 
+// 版本信号：仅陈述"当前版本 vX.Y.Z（日期更新）"，无发布版本时整行隐藏
+const versionLabel = computed(() => {
+  const v = latestVersion.value
+  if (!v) return ''
+  if (!v.publishedAt) return `当前版本 ${v.version}`
+  const d = new Date(v.publishedAt)
+  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return `当前版本 ${v.version} · ${date} 更新`
+})
+
 const load = async () => {
   loaded.value = false
   coverFailed.value = false
   failedImages.value = new Set()
+  latestVersion.value = null
   product.value = await fetchAppBySlug(route.params.slug)
   loaded.value = true
+  if (product.value) {
+    fetchLatestVersion(product.value.slug).then((v) => (latestVersion.value = v))
+  }
 }
 
 onMounted(load)
@@ -40,7 +55,7 @@ useReveal(loaded)
   </section>
 
   <template v-else-if="product">
-    <!-- 首屏：左侧截图，右侧购买信息（设计文档 4.2） -->
+    <!-- 首屏：左侧截图，右侧下载信息。免费优先，不出现价格与购买入口 -->
     <section class="hero">
       <div class="container hero-grid">
         <div class="shot" data-reveal>
@@ -57,15 +72,11 @@ useReveal(loaded)
           <p class="eyebrow">{{ product.category }}</p>
           <h1>{{ product.name }}</h1>
           <p class="tagline">{{ product.tagline }}</p>
-          <p class="price">
-            ¥ {{ product.price }}
-            <span class="term">一次买断 · 最多可激活 {{ product.activationLimit || 2 }} 台设备</span>
-          </p>
           <div class="actions">
-            <RouterLink class="btn btn-primary" :to="`/buy/${product.slug}`">立即购买</RouterLink>
-            <a class="btn btn-secondary" :href="product.downloadUrl">免费下载试用</a>
+            <a class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
           </div>
-          <p class="platform">Windows 10/11 · macOS 即将支持</p>
+          <p class="platform">无需注册 · Windows 10/11 · macOS 即将支持</p>
+          <p v-if="versionLabel" class="version">{{ versionLabel }}</p>
         </div>
       </div>
     </section>
@@ -97,16 +108,16 @@ useReveal(loaded)
       </div>
     </section>
 
-    <!-- 购买须知：共识第 2 节售后规则，下单前必须明示 -->
-    <section class="notice">
-      <div class="container narrow">
-        <div class="notice-card" data-reveal>
-          <h3>购买须知</h3>
-          <ul>
-            <li>激活码激活后不支持退款</li>
-            <li>暂不提供发票</li>
-            <li>每个激活码最多可激活 {{ product.activationLimit || 2 }} 台设备，凭邮箱 + 订单号可人工找回</li>
-          </ul>
+    <!-- 收尾 CTA：重复下载行动；完整授权入口收在此处，浏览动线不感知付费 -->
+    <section class="closing">
+      <div class="container">
+        <div class="closing-card" data-reveal>
+          <h2>免费开始使用 {{ product.name }}</h2>
+          <p class="closing-sub">下载安装，开箱即用。</p>
+          <a class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
+          <p class="license-link">
+            已是用户？<RouterLink :to="`/buy/${product.slug}`">获取完整授权 →</RouterLink>
+          </p>
         </div>
       </div>
     </section>
@@ -160,29 +171,29 @@ useReveal(loaded)
   color: var(--text-secondary);
 }
 
-.price {
-  margin-top: 24px;
-  font-size: 34px;
-  font-weight: 600;
-}
-
-.price .term {
-  display: block;
-  margin-top: 4px;
-  font-size: 14px;
-  font-weight: 400;
-  color: var(--text-secondary);
-}
-
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-  margin-top: 26px;
+  margin-top: 30px;
+}
+
+/* 页面唯一主行动，较标准按钮放大一档 */
+.actions .btn {
+  height: 50px;
+  min-width: 200px;
+  padding: 0 34px;
+  font-size: 17px;
 }
 
 .platform {
   margin-top: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.version {
+  margin-top: 6px;
   font-size: 13px;
   color: var(--text-secondary);
 }
@@ -227,31 +238,38 @@ useReveal(loaded)
   box-shadow: var(--shadow-float);
 }
 
-.notice {
+.closing {
   padding: 0 0 110px;
   background: var(--bg-primary);
 }
 
-.notice-card {
-  padding: 28px 32px;
+.closing-card {
+  padding: 64px 32px;
   border-radius: var(--radius-card);
   background: var(--bg-alt);
+  text-align: center;
 }
 
-.notice-card h3 {
-  font-size: 17px;
-  font-weight: 600;
+.closing-card h2 {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
-.notice-card ul {
+.closing-sub {
   margin-top: 10px;
-  padding-left: 20px;
-  font-size: 14px;
+  font-size: 17px;
   color: var(--text-secondary);
 }
 
-.notice-card li {
-  margin-top: 4px;
+.closing-card .btn {
+  margin-top: 28px;
+}
+
+.license-link {
+  margin-top: 20px;
+  font-size: 14px;
+  color: var(--text-secondary);
 }
 
 .container.narrow {
@@ -319,8 +337,16 @@ useReveal(loaded)
     font-size: 26px;
   }
 
-  .notice {
+  .closing {
     padding-bottom: 72px;
+  }
+
+  .closing-card {
+    padding: 48px 24px;
+  }
+
+  .closing-card h2 {
+    font-size: 26px;
   }
 }
 </style>

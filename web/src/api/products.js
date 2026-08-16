@@ -81,3 +81,14 @@ export async function fetchAppBySlug(slug) {
     return localProducts.find((p) => p.slug === slug) ?? null
   }
 }
+
+// 最新版本号（详情页"活跃维护"信号）：暂无发布版本或后端不可达时返回 null，调用方静默隐藏
+export async function fetchLatestVersion(slug) {
+  try {
+    const res = await fetch(`/api/v1/apps/${slug}/latest?platform=windows`)
+    if (!res.ok) return null
+    return await res.json()
+  } catch {
+    return null
+  }
+}

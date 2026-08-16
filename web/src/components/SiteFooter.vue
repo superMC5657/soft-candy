@@ -7,8 +7,7 @@ import { SUPPORT_EMAIL, ICP_NO } from '../config'
     <div class="container">
       <p class="links">
         <a :href="`mailto:${SUPPORT_EMAIL}`">联系邮箱 {{ SUPPORT_EMAIL }}</a>
-        <span>激活后不支持退款</span>
-        <span>暂不提供发票</span>
+        <RouterLink to="/faq">售后政策</RouterLink>
       </p>
       <p class="meta">© 2026 软糖铺 · {{ ICP_NO }}</p>
     </div>

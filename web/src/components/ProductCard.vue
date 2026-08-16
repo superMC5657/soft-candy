@@ -24,7 +24,6 @@ const coverFailed = ref(false)
     </div>
     <h3 class="name">{{ product.name }}</h3>
     <p class="tagline">{{ product.tagline }}</p>
-    <p class="price">¥ {{ product.price }} <span class="term">· 一次买断</span></p>
     <div class="actions">
       <a class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
       <RouterLink class="more" :to="`/p/${product.slug}`">了解更多 →</RouterLink>
@@ -67,18 +66,6 @@ const coverFailed = ref(false)
 .tagline {
   margin-top: 6px;
   font-size: 17px;
-  color: var(--text-secondary);
-}
-
-.price {
-  margin-top: 14px;
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.price .term {
-  font-size: 14px;
-  font-weight: 400;
   color: var(--text-secondary);
 }
 
