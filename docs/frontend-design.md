@@ -191,7 +191,8 @@
 ## 7. 技术约定
 
 - 前端工程位于仓库根目录 `web/`，构建产物 `web/dist` 由 Go `go:embed` 打包
-- Vue3 + Vue Router，组件按页面拆分：`views/`（5 个页面）+ `components/`（NavBar、ProductCard、PricePanel、CdkDisplay、FaqItem 等）
+- Vue3 + Vue Router，组件按页面拆分：`views/`（前台 6 页 + 管理端 5 页）+
+  `components/`（NavBar、ProductCard、ProductCover、AppWindowMock、CdkDisplay、SiteFooter）
 - 样式：纯 CSS 变量 + 少量工具类，不引入 UI 框架（保持 Apple 式定制自由度）
 - 数据：产品列表/详情走后端 API（`GET /api/v1/apps`、`GET /api/v1/apps/{slug}`），构建产物由 Go `go:embed` 打包（共识第 5 节）
 

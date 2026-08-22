@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-22
+> 更新日期：2026-08-23
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -77,18 +77,18 @@
 - 版本：发布（版本号/平台/通道/下载地址/说明/强制更新标记）+ 历史列表
 
 **前端 `/admin`**（独立布局，复用全站设计令牌）：登录页 + 侧边栏导航 + 订单 / 产品上架 / 激活授权 / 版本发布四页；令牌存 localStorage，401 自动踢回登录页。
-- 修复产品上架页列表与页头文字间距，列表起始高度与激活授权、版本发布页对齐
-- 修复产品上架页编辑面板与页头文字间距，编辑面板与列表模式起始高度对齐
-- 激活授权页产品选择器从右侧往左缩进 10%，不再贴紧页面最右侧
+- 修复产品上架页列表与页头文字间距，列表起始高度与激活授权、版本发布页对齐（`.scratch/admin-list-alignment/`）
+- 修复产品上架页编辑面板与页头文字间距，编辑面板与列表模式起始高度对齐（`.scratch/admin-edit-panel-spacing/`）
+- 激活授权页产品选择器从右侧往左缩进 10%，不再贴紧页面最右侧（`.scratch/admin-license-product-picker-prominence/`）
 
 ### 2.5 版本分发
 
 - `app_versions` 表 + 管理端发布端点 + 公开端点 `GET /api/v1/apps/{slug}/latest?platform=&channel=`
 - 版本比较按数字分段（约定纯数字版本号，字典序会误判的场景如 1.10.0 > 1.9.0，Postgres 集成测试已覆盖）
 - 桌面客户端接入协议见共识第 4 节（启动检查、弹窗提示、手动下载、不做静默更新）
-- 下载源策略：版本发布支持 `github` / `oss_cdn` 两种 `sourceType`，API 统一返回 `downloadUrl`，客户端无感切换
+- 下载源策略：版本发布支持 `github` / `oss_cdn` 两种 `sourceType`，API 统一返回 `downloadUrl`，客户端无感切换（`.scratch/version-delivery/`）
 - 客户端检查更新接入文档：`docs/api-for-app/client-update.md`
-- 修复管理后台发布新版本表单：版本号/平台/通道三列在窄卡片下不再溢出背景面板，窄屏自动切换为单列
+- 修复管理后台发布新版本表单：版本号/平台/通道三列在窄卡片下不再溢出背景面板，窄屏自动切换为单列（`.scratch/admin-version-form-layout/`）
 
 ### 2.6 基础设施与验证
 
@@ -221,9 +221,26 @@
   PG 集成测试因本机 Docker 未运行跳过（`insertAppFeatures` 为等价搬运，SQL 未变，
   待 Docker 可用时随全量集成测试回归）
 
+### 2.14 ✅ 邮件 SMTP 接入（加固 + 实测工具，2026-08-16 完成 / 08-22 修复收尾）
+
+需求与验收记录见 `.scratch/smtp-mail/spec.md`（SMTP 骨架此前已就绪，本特性补齐实测前的可用性缺口）：
+
+- `internal/mail/smtp.go` 重写：手工 SMTP 会话（DialContext 10s 连接超时 + 整会话 SetDeadline），
+  最坏 10 秒报错；STARTTLS 按服务端扩展自动升级（校验证书）；逐阶段错误包裹，
+  认证失败明确提示「检查授权码」
+- `buildMessage` 纯函数：RFC 5322 报文，Subject 用 `mime.QEncoding`（RFC 2047）编码中文主题；
+  `Sender` 接口与全部调用点零改动
+- 测试 `internal/mail/smtp_test.go`：buildMessage 单测（头齐全 / RFC 2047 / CRLF / body 完整）
+  + 最小假 SMTP 服务器集成测试（EHLO/AUTH/MAIL/RCPT/DATA/QUIT 完整对话与投递内容）
+- `scripts/mailtest`：`go run ./scripts/mailtest <收件邮箱>` 一条命令验证 SMTP 授权码与送达率，
+  未配置时打印指引；`.env.example` 补 SMTP_PASS 注释（授权码 ≠ 登录密码）
+- **QUIT 语义修正（2026-08-22，随 2.13 code review）**：DATA 被服务端接受后 QUIT 失败不再报错，
+  避免把已送达邮件表现为发送失败导致支付回调重试重复发信；新增「DATA 接受后直接断开」测试覆盖
+- 未完成：真实授权码实测（需用户侧 QQ 邮箱授权码，见 4.2）；支付回调异步发信/失败重试队列（后续演进）
+
 ## 3. 当前本地运行方式
 
-**一键脚本**（推荐）：双击仓库根目录 `dev.bat`，或
+**一键脚本**（推荐）：
 
 ```bash
 pwsh scripts/dev.ps1         # 启动：PostgreSQL(Docker) + Go 后端(:8080) + 前端(:5173)

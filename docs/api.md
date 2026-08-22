@@ -105,9 +105,15 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
   "accent": "#FF9F0A",
   "coverImageUrl": "",
   "downloadUrl": "https://cdn.example.com/apps/sujiya/latest/windows",
+  "onSale": true,
+  "activationLimit": 2,
+  "defaultLicenseLevel": "pro",
   "features": [ { "title": "…", "text": "…", "imageUrl": "" } ]
 }
 ```
+
+`onSale` 为上下架标记（`GET /apps` 仅返回在售产品）；`activationLimit` 为单个激活码
+最大可用设备数（下单页展示，默认 2）；`defaultLicenseLevel` 为默认授权等级。
 
 `coverImageUrl` 为空时前台用 CSS 自动生成示意窗口占位；`imageUrl` 为空的功能点纯文字展示。
 图片由管理端 `POST /admin/media` 上传（存本地 `UPLOAD_DIR`，经 `/uploads` 静态服务）。
@@ -152,7 +158,11 @@ JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/i
 | `DATABASE_URL` | — | PostgreSQL 连接串，schema 启动时自动迁移 |
 | `UPLOAD_DIR` | `uploads` | 管理端上传图片的本地目录，经 `/uploads` 静态服务（immutable 缓存）；备份需包含 |
 | `PAYMENT_PROVIDER` | `mock` | `hupijiao` 需配 `HUPIJIAO_APPID`、`HUPIJIAO_APPSECRET` |
+| `HUPIJIAO_API_URL` | `https://api.xunhupay.com/payment/do.html` | 虎皮椒下单接口地址（按公开文档默认值） |
 | `MAIL_PROVIDER` | `console` | `smtp` 需配 `SMTP_USER`、`SMTP_PASS`（QQ 邮箱授权码） |
+| `SMTP_HOST` | `smtp.qq.com` | SMTP 服务器地址 |
+| `SMTP_PORT` | `587` | SMTP 端口（QQ 邮箱 STARTTLS） |
+| `SMTP_FROM` | 默认同 `SMTP_USER` | 发件人地址，可单独指定 |
 | `ADMIN_PASSWORD` | 启动时生成并打印 | 单管理员密码，生产必须固化 |
 | `ADMIN_TOTP_SECRET` | 启动时生成并打印 otpauth 地址 | TOTP 密钥（Base32），用绑定器 App 录入 |
 | `ADMIN_TOTP_ENABLED` | `true` | 设为 `false` 时管理后台登录只校验密码，不要求动态码 |
@@ -171,7 +181,7 @@ dev 使用 `docker compose --env-file .env.dev up -d`，release 使用 `.env.rel
 `DATABASE_URL=postgres://softcandy:softcandy_dev_password@localhost:5432/softcandy?sslmode=disable`。
 
 本地联调启动顺序：`$env:APP_ENV='dev'`，先 `go build -o .dev/backend.exe .` 再运行 `.\.dev\backend.exe`（:8080）→
-`cd web && npm run dev`（:5173，已配 /api 代理）。
+`cd web && npm run dev`（:5173，已配 `/api` 与 `/uploads` 代理，后者供 dev 前端直读管理端上传图片）。
 release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写，再 `$env:APP_ENV='release'` 构建并运行后端。
 
 > 虎皮椒实现按公开接口文档编写（`internal/pay/hupijiao.go`），首次接入真实商户号时
