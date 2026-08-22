@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-17
+> 更新日期：2026-08-22
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -84,7 +84,7 @@
 ### 2.5 版本分发
 
 - `app_versions` 表 + 管理端发布端点 + 公开端点 `GET /api/v1/apps/{slug}/latest?platform=&channel=`
-- 版本比较按数字分段（约定纯数字版本号，如 1.2.10 > 1.9.0）
+- 版本比较按数字分段（约定纯数字版本号，字典序会误判的场景如 1.10.0 > 1.9.0，Postgres 集成测试已覆盖）
 - 桌面客户端接入协议见共识第 4 节（启动检查、弹窗提示、手动下载、不做静默更新）
 - 下载源策略：版本发布支持 `github` / `oss_cdn` 两种 `sourceType`，API 统一返回 `downloadUrl`，客户端无感切换
 - 客户端检查更新接入文档：`docs/api-for-app/client-update.md`
@@ -95,7 +95,16 @@
 - **单二进制部署**：`web/dist` 与 `sql/schema.sql` 经 `go:embed` 打包，启动自动迁移建表 + 首启种子数据
 - **Docker 开发数据库**：`docker-compose.yml` 拉起 PostgreSQL 16（数据卷持久化 + 健康检查）
 - **双存储实现**：`STORE_DRIVER=memory`（联调）/ `postgres`（生产），接口一致
-- **测试**：`internal/auth` 单测（TOTP 向量 + JWT 往返）；`internal/analytics` + `internal/api` 埋点测试；`scripts/e2e-admin.ps1` 管理端全链路验证（8 步全绿，已在 PG 上跑通）；`scripts/totcp` TOTP 动态码打印工具
+- **测试**：`internal/auth` 单测（TOTP 向量 + JWT 往返）；`internal/analytics` + `internal/api` 埋点测试；`internal/store` Postgres 集成测试（环境变量门控，见下）；`scripts/e2e-admin.ps1` 管理端全链路验证（8 步全绿，已在 PG 上跑通）；`scripts/totcp` TOTP 动态码打印工具
+- **Postgres 集成测试**：`internal/store/postgres_test.go` 覆盖 NULL 拉黑字段扫描（397be1f 回归场景）、
+  订单状态机、设备绑定上限与解绑、拉黑同事务解绑、版本数字分段排序、features 整体替换与图片 URL 往返、
+  LicenseLevel CRUD。默认跳过，设置环境变量后运行（专用测试库 `softcandy_test`，每次重建，不碰开发库）：
+
+  ```bash
+  docker compose --env-file .env.dev up -d
+  SC_TEST_DATABASE_URL=postgres://softcandy:softcandy_dev_password@localhost:5432/postgres?sslmode=disable \
+    go test ./internal/store/ -count=1
+  ```
 
 ### 2.7 应用埋点接收接口（基础版）
 
@@ -170,6 +179,25 @@
   后端 API、数据模型、管理后台不动
 - **验证**：`npm run build` + `go build ./...` 通过；浏览器目检确认全站浏览路径无 ¥/购买字样、
   版本行显示与隐藏两态、移动端单列与全宽按钮正常
+
+### 2.12 ✅ 仓库收尾与质量项（2026-08-22）
+
+- **需求与实施记录**：`.scratch/repo-quality-pass/spec.md`（已 resolved）；本批共完成 5 项 + 3 个计划外发现
+- **Postgres 集成测试**：`internal/store/postgres_test.go` 环境变量门控（`SC_TEST_DATABASE_URL`），
+  7 用例覆盖 pgx NULL 扫描回归、订单状态机、绑定上限、拉黑解绑、版本排序、features 往返、等级 CRUD
+  （运行方式见 2.6）；默认 `go test ./...` 不依赖 Docker
+- **死代码清理**：删除零调用的 `GetCDKByOrder`（接口 + memory/postgres 双实现共三处）
+- **verify 停用语义文档化**：`docs/api-for-app/client-license.md` §2 写明「等级停用仅阻止新激活，
+  已激活设备续验照常续签」，风险备忘同步（有意设计，代码不动）
+- **空下载地址防护**：详情页首屏与页底（`ProductDetail.vue`）、首页卡片（`ProductCard.vue`）在
+  产品未配置 `downloadUrl` 时隐藏「免费下载」按钮，不渲染空 `href`；后端保持「先建产品后补地址」工作流
+- **app-showcase 手动链路验证完成**（全仓库最后一个未勾选验收项）：上传封面/配图 → 前台首页卡片与
+  详情页图文展示 → 移除后回退自动生成示意窗口，在 :8080 单二进制形态下浏览器全量验证；
+  记录见 `.scratch/app-showcase/spec.md`
+- **计划外修复 ①**：vite dev 只代理 `/api`，`/uploads` 命中 SPA fallback 返回 HTML，dev 前端看不到
+  管理端上传的图片（app-showcase 验证当初走不通的原因）；`web/vite.config.js` 已补 `/uploads` 代理
+- **计划外修复 ②**：修正 §2.5 版本比较错误示例「1.2.10 > 1.9.0」→「1.10.0 > 1.9.0」
+  （数字分段语义下前者不成立，代码实现本来就正确，集成测试已覆盖）
 
 ## 3. 当前本地运行方式
 
@@ -264,7 +292,12 @@ go build -o .dev/backend.exe .
 - 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、image-viewer 日志打印组件
 - 未完成：canonical event 落库、`tracking_events` 表、Web/Wails SDK、外部平台导出、真实解析/看板
 
-### 4.6 明确不做（MVP 后重估）
+### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~
+
+已于 2026-08-22 全部完成并超出计划范围（另修复 vite `/uploads` 代理缺失与首页卡片空 `href`），
+完成记录见 2.12 与 `.scratch/repo-quality-pass/spec.md`。
+
+### 4.7 明确不做（MVP 后重估）
 
 | 项目 | 重估条件 |
 |---|---|
@@ -300,4 +333,5 @@ soft-candy/
 
 共识第 7 节风险（虎皮椒平台风险、SmartScreen 转化率、个人 SMTP 限额）继续有效；
 新增：虎皮椒**退款接口**参数按文档推断，实测前不可用于真实资金操作；
-管理端凭据目前以开发值运行，上生产前必须全部替换为环境变量固化的强凭据。
+管理端凭据目前以开发值运行，上生产前必须全部替换为环境变量固化的强凭据；
+授权等级「停用」仅阻止新激活（activate 返回 403 `LEVEL_DISABLED`），已激活设备续验照常用该等级密钥续签——**有意设计而非遗漏**，语义已写入 `docs/api-for-app/client-license.md`。

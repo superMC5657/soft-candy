@@ -73,7 +73,8 @@ useReveal(loaded)
           <h1>{{ product.name }}</h1>
           <p class="tagline">{{ product.tagline }}</p>
           <div class="actions">
-            <a class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
+            <!-- 未配置下载地址时隐藏按钮，不渲染空 href -->
+            <a v-if="product.downloadUrl" class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
           </div>
           <p class="platform">无需注册 · Windows 10/11 · macOS 即将支持</p>
           <p v-if="versionLabel" class="version">{{ versionLabel }}</p>
@@ -114,7 +115,7 @@ useReveal(loaded)
         <div class="closing-card" data-reveal>
           <h2>免费开始使用 {{ product.name }}</h2>
           <p class="closing-sub">下载安装，开箱即用。</p>
-          <a class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
+          <a v-if="product.downloadUrl" class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
           <p class="license-link">
             已是用户？<RouterLink :to="`/buy/${product.slug}`">获取完整授权 →</RouterLink>
           </p>

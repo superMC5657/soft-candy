@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -236,19 +235,6 @@ func (s *PostgresStore) GetCDKByCode(ctx context.Context, code string) (*CDK, er
 		return nil, err
 	}
 	return &c, nil
-}
-
-func (s *PostgresStore) GetCDKByOrder(ctx context.Context, orderID int64) (string, error) {
-	var code string
-	err := s.pool.QueryRow(ctx,
-		`SELECT code FROM cdks WHERE order_id = $1 AND revoked = FALSE`, orderID).Scan(&code)
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	if err != nil {
-		return "", err
-	}
-	return code, nil
 }
 
 // ---------- 管理后台 ----------

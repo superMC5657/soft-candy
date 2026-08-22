@@ -348,19 +348,6 @@ func (s *MemoryStore) CreateCDK(_ context.Context, orderID, appID int64, code, l
 	return nil
 }
 
-func (s *MemoryStore) GetCDKByOrder(_ context.Context, orderID int64) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, ok := s.cdkByOrder[orderID]
-	if !ok {
-		return "", ErrNotFound
-	}
-	if rec.Revoked {
-		return "", ErrNotFound
-	}
-	return rec.Code, nil
-}
-
 func (s *MemoryStore) GetCDKByCode(_ context.Context, code string) (*CDK, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

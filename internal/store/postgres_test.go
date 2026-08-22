@@ -1,0 +1,522 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Postgres 集成测试：设置 SC_TEST_DATABASE_URL（指向 PG 服务器任意库的 DSN，
+// 如 postgres://softcandy:***@localhost:5432/postgres）后运行；未设置时全部跳过，
+// 保证默认 go test ./... 不依赖 Docker。
+//
+//	SC_TEST_DATABASE_URL=postgres://softcandy:softcandy_dev_password@localhost:5432/postgres \
+//	  go test ./internal/store/ -count=1
+//
+// 测试使用专用库 softcandy_test（每次运行前 DROP + CREATE），不触碰开发库 softcandy。
+
+var (
+	pgOnce  sync.Once
+	pgStore *PostgresStore
+	pgErr   error
+
+	pgSeq atomic.Int64 // 每个用例生成唯一的订单号 / 激活码后缀
+)
+
+func pg(t *testing.T) *PostgresStore {
+	t.Helper()
+	if os.Getenv("SC_TEST_DATABASE_URL") == "" {
+		t.Skip("SC_TEST_DATABASE_URL 未设置，跳过 Postgres 集成测试")
+	}
+	pgOnce.Do(func() { pgStore, pgErr = buildTestStore() })
+	if pgErr != nil {
+		t.Fatalf("初始化 Postgres 测试库失败: %v", pgErr)
+	}
+	return pgStore
+}
+
+func buildTestStore() (*PostgresStore, error) {
+	ctx := context.Background()
+
+	serverDSN := os.Getenv("SC_TEST_DATABASE_URL")
+	server, err := pgx.Connect(ctx, serverDSN)
+	if err != nil {
+		return nil, fmt.Errorf("连接 PG 服务器失败: %w", err)
+	}
+	if _, err := server.Exec(ctx, `DROP DATABASE IF EXISTS softcandy_test WITH (FORCE)`); err != nil {
+		_ = server.Close(ctx)
+		return nil, fmt.Errorf("清理旧测试库失败: %w", err)
+	}
+	if _, err := server.Exec(ctx, `CREATE DATABASE softcandy_test`); err != nil {
+		_ = server.Close(ctx)
+		return nil, fmt.Errorf("创建测试库失败: %w", err)
+	}
+	if err := server.Close(ctx); err != nil {
+		return nil, err
+	}
+
+	testDSN, err := withDatabase(serverDSN, "softcandy_test")
+	if err != nil {
+		return nil, err
+	}
+	schemaSQL, err := os.ReadFile(filepath.Join("..", "..", "sql", "schema.sql"))
+	if err != nil {
+		return nil, fmt.Errorf("读取 schema.sql 失败: %w", err)
+	}
+	return NewPostgresStore(ctx, testDSN, string(schemaSQL))
+}
+
+// withDatabase 替换 DSN 中的库名，保留用户/密码/主机/查询参数
+func withDatabase(dsn, db string) (string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", fmt.Errorf("解析 DSN 失败: %w", err)
+	}
+	u.Path = "/" + db
+	return u.String(), nil
+}
+
+func pgSeqNo() int64 { return pgSeq.Add(1) }
+
+// newPaidOrderWithCDK 建一笔已支付订单并发一张 maxUses 次的激活码
+func newPaidOrderWithCDK(t *testing.T, s *PostgresStore, ctx context.Context, maxUses int) (*Order, *CDK) {
+	t.Helper()
+	app, err := s.GetAppBySlug(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("获取种子应用失败: %v", err)
+	}
+	seq := pgSeqNo()
+	order := &Order{
+		OrderNo: fmt.Sprintf("PGTEST%012d", seq),
+		AppID:   app.ID,
+		Email:   fmt.Sprintf("buyer%d@example.com", seq),
+		Price:   app.Price,
+	}
+	if err := s.CreateOrder(ctx, order); err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if err := s.MarkOrderPaid(ctx, order.OrderNo); err != nil {
+		t.Fatalf("MarkOrderPaid: %v", err)
+	}
+	code := fmt.Sprintf("PGTS-%04d-AAAA-BBBB", seq)
+	if err := s.CreateCDK(ctx, order.ID, app.ID, code, "pro", maxUses); err != nil {
+		t.Fatalf("CreateCDK: %v", err)
+	}
+	cdk, err := s.GetCDKByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("GetCDKByCode: %v", err)
+	}
+	return order, cdk
+}
+
+// 397be1f 回归场景：未拉黑 CDK 的 NULL revoked_at / revoke_reason 扫描
+func TestPGGetCDKByCodeNotRevoked(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	order, cdk := newPaidOrderWithCDK(t, s, ctx, 2)
+
+	if cdk.Revoked {
+		t.Error("新发 CDK 不应处于拉黑状态")
+	}
+	if cdk.RevokedAt != nil {
+		t.Errorf("未拉黑 CDK 的 RevokedAt 应为 NULL，得到 %v", cdk.RevokedAt)
+	}
+	if cdk.RevokeReason != "" {
+		t.Errorf("未拉黑 CDK 的 RevokeReason 应为空串，得到 %q", cdk.RevokeReason)
+	}
+	if cdk.OrderStatus != "paid" {
+		t.Errorf("OrderStatus = %q, want paid", cdk.OrderStatus)
+	}
+	if cdk.Email != order.Email {
+		t.Errorf("CDK 购买邮箱 = %q, want %q", cdk.Email, order.Email)
+	}
+	if cdk.MaxUses != 2 || cdk.AppSlug != "sujiya" || cdk.LicenseLevel != "pro" {
+		t.Errorf("CDK 字段回读异常: %+v", cdk)
+	}
+
+	if _, err := s.GetCDKByCode(ctx, "PGTS-0000-CCCC-DDDD"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在的激活码应返回 ErrNotFound，得到 %v", err)
+	}
+}
+
+// 订单状态机：pending → paid 幂等受控；pending → expired；不存在订单报 ErrNotFound
+func TestPGOrderStateMachine(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	app, err := s.GetAppBySlug(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("获取种子应用失败: %v", err)
+	}
+	seq := pgSeqNo()
+	order := &Order{
+		OrderNo: fmt.Sprintf("PGTEST%012d", seq),
+		AppID:   app.ID,
+		Email:   fmt.Sprintf("buyer%d@example.com", seq),
+		Price:   app.Price,
+	}
+	if err := s.CreateOrder(ctx, order); err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if order.ID == 0 || order.CreatedAt.IsZero() {
+		t.Error("CreateOrder 应回填 ID 与 CreatedAt")
+	}
+
+	got, err := s.GetOrderByNo(ctx, order.OrderNo)
+	if err != nil {
+		t.Fatalf("GetOrderByNo: %v", err)
+	}
+	if got.Status != "pending" || got.CDK != "" || got.PaidAt != nil {
+		t.Errorf("新订单应为 pending 且无 CDK，得到 %+v", got)
+	}
+	if got.AppSlug != "sujiya" || got.AppName != app.Name {
+		t.Errorf("订单应带出应用信息: %+v", got)
+	}
+
+	if err := s.MarkOrderPaid(ctx, order.OrderNo); err != nil {
+		t.Fatalf("MarkOrderPaid: %v", err)
+	}
+	if err := s.MarkOrderPaid(ctx, order.OrderNo); !errors.Is(err, ErrNotPending) {
+		t.Errorf("重复置 paid 应返回 ErrNotPending，得到 %v", err)
+	}
+	got, err = s.GetOrderByNo(ctx, order.OrderNo)
+	if err != nil {
+		t.Fatalf("GetOrderByNo: %v", err)
+	}
+	if got.Status != "paid" || got.PaidAt == nil {
+		t.Errorf("已支付订单应有 paid 状态与 PaidAt，得到 %+v", got)
+	}
+
+	// CDK 发出后订单查询带出激活码与次数/等级覆盖
+	code := fmt.Sprintf("PGTS-%04d-EEEE-FFFF", seq)
+	if err := s.CreateCDK(ctx, order.ID, app.ID, code, "team", 5); err != nil {
+		t.Fatalf("CreateCDK: %v", err)
+	}
+	got, err = s.GetOrderByNo(ctx, order.OrderNo)
+	if err != nil {
+		t.Fatalf("GetOrderByNo: %v", err)
+	}
+	if got.CDK != code || got.ActivationLimit != 5 || got.LicenseLevel != "team" {
+		t.Errorf("订单应带出有效 CDK 覆盖值: CDK=%q limit=%d level=%q", got.CDK, got.ActivationLimit, got.LicenseLevel)
+	}
+
+	// 另一单走过期分支
+	expSeq := pgSeqNo()
+	expOrder := &Order{
+		OrderNo: fmt.Sprintf("PGTEST%012d", expSeq),
+		AppID:   app.ID,
+		Email:   fmt.Sprintf("buyer%d@example.com", expSeq),
+		Price:   app.Price,
+	}
+	if err := s.CreateOrder(ctx, expOrder); err != nil {
+		t.Fatalf("CreateOrder: %v", err)
+	}
+	if err := s.MarkOrderExpired(ctx, expOrder.OrderNo); err != nil {
+		t.Fatalf("MarkOrderExpired: %v", err)
+	}
+	if err := s.MarkOrderPaid(ctx, expOrder.OrderNo); !errors.Is(err, ErrNotPending) {
+		t.Errorf("expired 订单不能再置 paid，得到 %v", err)
+	}
+
+	if err := s.MarkOrderPaid(ctx, "PGTEST-NO-SUCH-ORDER"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在的订单应返回 ErrNotFound，得到 %v", err)
+	}
+}
+
+// 设备绑定：幂等重绑、次数上限、解绑释放名额、解绑不存在报 ErrNotFound
+func TestPGBindDeviceLimitAndUnbind(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	_, cdk := newPaidOrderWithCDK(t, s, ctx, 2)
+
+	created, err := s.BindDevice(ctx, cdk.ID, "device-pg-a")
+	if err != nil || !created {
+		t.Fatalf("首次绑定应返回 (true, nil)，得到 (%v, %v)", created, err)
+	}
+	created, err = s.BindDevice(ctx, cdk.ID, "device-pg-a")
+	if err != nil || created {
+		t.Fatalf("同设备重绑应幂等返回 (false, nil)，得到 (%v, %v)", created, err)
+	}
+
+	if _, err := s.BindDevice(ctx, cdk.ID, "device-pg-b"); err != nil {
+		t.Fatalf("第二个设备绑定失败: %v", err)
+	}
+	if _, err := s.BindDevice(ctx, cdk.ID, "device-pg-c"); !errors.Is(err, ErrLimitExceeded) {
+		t.Errorf("超出次数上限应返回 ErrLimitExceeded，得到 %v", err)
+	}
+
+	act, err := s.GetActivation(ctx, cdk.ID, "device-pg-b")
+	if err != nil {
+		t.Fatalf("GetActivation: %v", err)
+	}
+	if act.Code != cdk.Code || act.AppSlug != "sujiya" || act.DeviceID != "device-pg-b" || act.ActivatedAt.IsZero() {
+		t.Errorf("激活记录回读异常: %+v", act)
+	}
+
+	if err := s.UnbindDevice(ctx, cdk.ID, "device-pg-b"); err != nil {
+		t.Fatalf("UnbindDevice: %v", err)
+	}
+	if err := s.UnbindDevice(ctx, cdk.ID, "device-pg-b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("重复解绑应返回 ErrNotFound，得到 %v", err)
+	}
+	if _, err := s.GetActivation(ctx, cdk.ID, "device-pg-b"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("解绑后激活记录应不存在，得到 %v", err)
+	}
+
+	// 名额已释放，第三个设备可绑定
+	if created, err := s.BindDevice(ctx, cdk.ID, "device-pg-c"); err != nil || !created {
+		t.Errorf("解绑释放名额后应可绑定新设备，得到 (%v, %v)", created, err)
+	}
+}
+
+// 拉黑：RevokeCDKsByOrder 写入拉黑信息并同事务解绑全部设备
+func TestPGRevokeCDKsByOrder(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	order, cdk := newPaidOrderWithCDK(t, s, ctx, 2)
+	for _, d := range []string{"device-rv-a", "device-rv-b"} {
+		if _, err := s.BindDevice(ctx, cdk.ID, d); err != nil {
+			t.Fatalf("绑定 %s 失败: %v", d, err)
+		}
+	}
+
+	if err := s.RevokeCDKsByOrder(ctx, order.ID, RevokeReasonRefund); err != nil {
+		t.Fatalf("RevokeCDKsByOrder: %v", err)
+	}
+
+	got, err := s.GetCDKByCode(ctx, cdk.Code)
+	if err != nil {
+		t.Fatalf("拉黑后仍可按 code 查询黑名单信息: %v", err)
+	}
+	if !got.Revoked || got.RevokedAt == nil || got.RevokeReason != string(RevokeReasonRefund) {
+		t.Errorf("拉黑信息不完整: Revoked=%v RevokedAt=%v Reason=%q", got.Revoked, got.RevokedAt, got.RevokeReason)
+	}
+
+	for _, d := range []string{"device-rv-a", "device-rv-b"} {
+		if _, err := s.GetActivation(ctx, cdk.ID, d); !errors.Is(err, ErrNotFound) {
+			t.Errorf("拉黑后设备 %s 的绑定应被清除，得到 %v", d, err)
+		}
+	}
+	if _, err := s.BindDevice(ctx, cdk.ID, "device-rv-c"); !errors.Is(err, ErrRevoked) {
+		t.Errorf("拉黑后新设备绑定应返回 ErrRevoked，得到 %v", err)
+	}
+
+	// 拉黑后订单查询不再带出该 CDK
+	o, err := s.GetOrderByNo(ctx, order.OrderNo)
+	if err != nil {
+		t.Fatalf("GetOrderByNo: %v", err)
+	}
+	if o.CDK != "" {
+		t.Errorf("已拉黑 CDK 不应再出现在订单中，得到 %q", o.CDK)
+	}
+}
+
+// 版本分发：数字分段排序（1.2.10 > 1.9.0）、平台/通道过滤、重复发布冲突
+func TestPGLatestVersionOrdering(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	for _, v := range []string{"1.2.9", "1.2.10", "1.9.0", "1.10.0"} {
+		if err := s.PublishVersion(ctx, &Version{
+			AppSlug: "sujiya", Version: v, Platform: "windows", Channel: "stable",
+			SourceType: DownloadSourceGitHub, DownloadURL: "https://example.com/" + v, Notes: "v" + v,
+		}); err != nil {
+			t.Fatalf("PublishVersion %s: %v", v, err)
+		}
+	}
+	if err := s.PublishVersion(ctx, &Version{
+		AppSlug: "sujiya", Version: "2.0.0", Platform: "windows", Channel: "beta",
+		DownloadURL: "https://example.com/beta",
+	}); err != nil {
+		t.Fatalf("PublishVersion beta: %v", err)
+	}
+
+	latest, err := s.LatestVersion(ctx, "sujiya", "windows", "stable")
+	if err != nil {
+		t.Fatalf("LatestVersion: %v", err)
+	}
+	// 数字分段比较：1.10.0 > 1.9.0（字典序会误判），1.2.10 > 1.2.9
+	if latest.Version != "1.10.0" {
+		t.Errorf("最新版本 = %q, want 1.10.0（数字分段比较，非字典序）", latest.Version)
+	}
+	if latest.SourceType != DownloadSourceGitHub || latest.DownloadURL == "" || latest.ForceUpdate {
+		t.Errorf("版本字段回读异常: %+v", latest)
+	}
+
+	// beta 通道不混入 stable
+	beta, err := s.LatestVersion(ctx, "sujiya", "windows", "beta")
+	if err != nil {
+		t.Fatalf("LatestVersion beta: %v", err)
+	}
+	if beta.Version != "2.0.0" {
+		t.Errorf("beta 最新版本 = %q, want 2.0.0", beta.Version)
+	}
+	if beta.SourceType != DownloadSourceOSSCDN {
+		t.Errorf("未指定 sourceType 应默认 oss_cdn，得到 %q", beta.SourceType)
+	}
+
+	if err := s.PublishVersion(ctx, &Version{
+		AppSlug: "sujiya", Version: "1.2.10", Platform: "windows", Channel: "stable",
+		DownloadURL: "https://example.com/dup",
+	}); !errors.Is(err, ErrDuplicate) {
+		t.Errorf("同平台/通道/版本重复发布应返回 ErrDuplicate，得到 %v", err)
+	}
+	if _, err := s.LatestVersion(ctx, "jianqiexia", "windows", "stable"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("无版本记录应返回 ErrNotFound，得到 %v", err)
+	}
+}
+
+// 应用更新：features 整体替换、封面与配图 URL 往返、下架后公开接口不可见
+func TestPGUpdateAppFeaturesAndImages(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	app, err := s.GetAppBySlug(ctx, "jianqiexia")
+	if err != nil {
+		t.Fatalf("获取种子应用失败: %v", err)
+	}
+	app.CoverImageURL = "/uploads/cover-test.png"
+	app.DownloadURL = "https://cdn.example.com/apps/jianqiexia/v2"
+	app.Features = []Feature{
+		{Title: "新功能一", Text: "整体替换后的第一个", ImageURL: "/uploads/feat-1.png"},
+		{Title: "新功能二", Text: "整体替换后的第二个"},
+	}
+	if err := s.UpdateApp(ctx, app); err != nil {
+		t.Fatalf("UpdateApp: %v", err)
+	}
+
+	got, err := s.GetAppBySlug(ctx, "jianqiexia")
+	if err != nil {
+		t.Fatalf("GetAppBySlug: %v", err)
+	}
+	if got.CoverImageURL != "/uploads/cover-test.png" || got.DownloadURL != app.DownloadURL {
+		t.Errorf("封面/下载地址往返异常: cover=%q download=%q", got.CoverImageURL, got.DownloadURL)
+	}
+	if len(got.Features) != 2 {
+		t.Fatalf("features 应整体替换为 2 条，得到 %d 条", len(got.Features))
+	}
+	if got.Features[0].ImageURL != "/uploads/feat-1.png" || got.Features[1].ImageURL != "" {
+		t.Errorf("功能配图往返异常: %+v", got.Features)
+	}
+	if got.Features[0].Title != "新功能一" || got.Features[1].Title != "新功能二" {
+		t.Errorf("功能顺序异常: %+v", got.Features)
+	}
+
+	// 下架后前台不可见，管理列表仍可见
+	app.OnSale = false
+	if err := s.UpdateApp(ctx, app); err != nil {
+		t.Fatalf("UpdateApp 下架: %v", err)
+	}
+	if _, err := s.GetAppBySlug(ctx, "jianqiexia"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("下架应用公开查询应返回 ErrNotFound，得到 %v", err)
+	}
+	all, err := s.ListAllApps(ctx)
+	if err != nil {
+		t.Fatalf("ListAllApps: %v", err)
+	}
+	found := false
+	for _, a := range all {
+		if a.Slug == "jianqiexia" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("下架应用应仍在管理列表中")
+	}
+
+	// 恢复上架，避免影响其他用例对种子数据的假设
+	app.OnSale = true
+	if err := s.UpdateApp(ctx, app); err != nil {
+		t.Fatalf("UpdateApp 恢复上架: %v", err)
+	}
+}
+
+// 授权等级 CRUD 往返与唯一约束
+func TestPGLicenseLevelCRUD(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	level := &LicenseLevel{
+		AppSlug: "sujiya", Name: "pgtest", Label: "测试等级",
+		Description: "集成测试专用", PublicKey: "pub-key-pem", PrivateKey: "priv-key-pem",
+		Features: []string{"pro", "ocr"}, Enabled: true,
+	}
+	if err := s.CreateLicenseLevel(ctx, level); err != nil {
+		t.Fatalf("CreateLicenseLevel: %v", err)
+	}
+	if level.ID == 0 || level.CreatedAt.IsZero() {
+		t.Error("创建应回填 ID 与 CreatedAt")
+	}
+
+	got, err := s.GetLicenseLevel(ctx, "sujiya", "pgtest")
+	if err != nil {
+		t.Fatalf("GetLicenseLevel: %v", err)
+	}
+	if got.Label != "测试等级" || got.PublicKey != "pub-key-pem" || got.PrivateKey != "priv-key-pem" {
+		t.Errorf("等级字段往返异常: %+v", got)
+	}
+	if len(got.Features) != 2 || got.Features[0] != "pro" || got.Features[1] != "ocr" {
+		t.Errorf("功能列表往返异常: %+v", got.Features)
+	}
+	if !got.Enabled {
+		t.Error("新建等级应默认可用")
+	}
+
+	// 停用往返（verify 停用语义依赖该字段）
+	got.Enabled = false
+	got.Label = "测试等级（停用）"
+	if err := s.UpdateLicenseLevel(ctx, got); err != nil {
+		t.Fatalf("UpdateLicenseLevel: %v", err)
+	}
+	updated, err := s.GetLicenseLevelByID(ctx, got.ID)
+	if err != nil {
+		t.Fatalf("GetLicenseLevelByID: %v", err)
+	}
+	if updated.Enabled || updated.Label != "测试等级（停用）" {
+		t.Errorf("更新未生效: enabled=%v label=%q", updated.Enabled, updated.Label)
+	}
+
+	levels, err := s.ListLicenseLevels(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("ListLicenseLevels: %v", err)
+	}
+	count := 0
+	for _, l := range levels {
+		if l.AppSlug == "sujiya" {
+			count++
+		}
+	}
+	if count == 0 {
+		t.Error("ListLicenseLevels 应包含新等级")
+	}
+
+	dup := &LicenseLevel{AppSlug: "sujiya", Name: "pgtest", PublicKey: "x", PrivateKey: "y"}
+	if err := s.CreateLicenseLevel(ctx, dup); !errors.Is(err, ErrDuplicate) {
+		t.Errorf("同应用重名等级应返回 ErrDuplicate，得到 %v", err)
+	}
+	missing := &LicenseLevel{AppSlug: "no-such-app", Name: "pgtest", PublicKey: "x", PrivateKey: "y"}
+	if err := s.CreateLicenseLevel(ctx, missing); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在的应用应返回 ErrNotFound，得到 %v", err)
+	}
+
+	if err := s.DeleteLicenseLevel(ctx, got.ID); err != nil {
+		t.Fatalf("DeleteLicenseLevel: %v", err)
+	}
+	if _, err := s.GetLicenseLevel(ctx, "sujiya", "pgtest"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("删除后查询应返回 ErrNotFound，得到 %v", err)
+	}
+	if err := s.DeleteLicenseLevel(ctx, got.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("重复删除应返回 ErrNotFound，得到 %v", err)
+	}
+}

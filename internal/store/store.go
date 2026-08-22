@@ -138,7 +138,6 @@ type Store interface {
 	CountRecentOrdersByEmail(ctx context.Context, email string, since time.Duration) (int, error)
 
 	CreateCDK(ctx context.Context, orderID, appID int64, code, licenseLevel string, maxUses int) error
-	GetCDKByOrder(ctx context.Context, orderID int64) (string, error)
 	GetCDKByCode(ctx context.Context, code string) (*CDK, error)
 
 	// 管理后台（共识第 6 节）

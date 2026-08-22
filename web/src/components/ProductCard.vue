@@ -25,7 +25,8 @@ const coverFailed = ref(false)
     <h3 class="name">{{ product.name }}</h3>
     <p class="tagline">{{ product.tagline }}</p>
     <div class="actions">
-      <a class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
+      <!-- 未配置下载地址时隐藏按钮，不渲染空 href -->
+      <a v-if="product.downloadUrl" class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
       <RouterLink class="more" :to="`/p/${product.slug}`">了解更多 →</RouterLink>
     </div>
   </article>

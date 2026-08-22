@@ -1,6 +1,6 @@
-# Spec: 应用展示升级（可选封面 + 功能点配图）
+# Spec: ✅ 应用展示升级（可选封面 + 功能点配图）
 
-Status: ready-for-human
+Status: resolved
 Feature: app-showcase
 Created: 2026-08-16
 
@@ -43,4 +43,18 @@ Created: 2026-08-16
 - [x] 创建/更新产品携带 coverImageUrl 与 features[].ImageUrl 往返一致；清空回退
 - [x] 非法图片地址 422 INVALID_IMAGE_URL
 - [x] `go test ./...` 全绿；前端 `npm run build` 通过
-- [ ] dev 环境手动链路：上传封面/配图 → 前台展示 → 移除后回退自动生成窗口
+- [x] dev 环境手动链路：上传封面/配图 → 前台展示 → 移除后回退自动生成窗口
+
+## 手动链路验证记录（2026-08-22，随 repo-quality-pass 完成）
+
+- 环境：`pwsh scripts/dev.ps1`（Docker PG + 后端 :8080 + 前端 :5173）。
+- 链路在 **:8080（go:embed 单二进制形态）** 下走通：上传两张测试 PNG（走 `POST /api/v1/admin/media`，
+  与表单「选中文件即上传」调用同一接口）→ 配置到速记鸭（`PUT /api/v1/admin/apps/sujiya`，
+  与表单保存提交同一接口）→ 浏览器确认首页卡片 `<img alt="速记鸭 封面">`、
+  详情页封面 + 第一个功能分区图文两栏 → 移除封面与配图（同一 PUT）→
+  前台确认回退 `AppWindowMock`（alt 恢复「应用界面示意」）与纯文字功能布局。
+- **环境限制说明**：会话内浏览器（IAB）无法触发文件选择对话框与部分按钮点击事件，
+  故「上传/移除」步骤以等价 API 调用完成；管理后台登录、列表、版本发布页 UI 渲染均正常目检。
+- **发现并修复（随本批）**：dev 前端（:5173）此前看不到上传图片——vite 只代理 `/api`，
+  `/uploads` 命中 SPA fallback 返回 HTML 导致图片解码失败回退；已在 `web/vite.config.js`
+  补 `/uploads` 代理（重启 dev 生效）。
