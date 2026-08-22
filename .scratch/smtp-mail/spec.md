@@ -20,6 +20,9 @@
 - 测试 `internal/mail/smtp_test.go`：buildMessage 单测（头齐全 / RFC 2047 / CRLF / body 完整）+ 最小假 SMTP 服务器集成测试（EHLO/AUTH/MAIL/RCPT/DATA/QUIT 完整明文对话与投递内容）
 - `scripts/mailtest`：`go run ./scripts/mailtest <收件邮箱>`，按 `.env` 配置发测试邮件；未配置时打印指引；打印 host/user（密码脱敏）
 - `.env.example` SMTP_PASS 补注释（授权码 ≠ 登录密码 + mailtest 用法）
+- **QUIT 语义修正（2026-08-22 code review）**：`w.Close()` 成功即邮件已被服务端接受，其后
+  QUIT 失败只忽略不再报错——原先 `return client.Quit()` 会把已送达邮件表现为发送失败，
+  调用方（支付回调发卡）重试即重复发信；新增「假服务器 DATA 接受后直接断开」集成测试覆盖
 
 ## 未完成
 

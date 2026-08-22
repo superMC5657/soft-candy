@@ -117,6 +117,24 @@ func TestAdminUploadMediaRejections(t *testing.T) {
 	}
 }
 
+// Content-Length 未知（chunked，值为 -1）时按头的预检失效，
+// 必须由 MaxBytesReader 在 multipart 解析中兜底拒绝，不能等到文件落盘后
+func TestAdminUploadMediaChunkedOversize(t *testing.T) {
+	router, token, _ := newMediaTestServer(t)
+
+	oversize := append(append([]byte{}, pngHeader...), bytes.Repeat([]byte{0}, 5<<20+1)...)
+	body, contentType := multipartBody(t, oversize)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/media", body)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.ContentLength = -1 // 模拟 chunked 传输：请求体长度未知
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("chunked oversize status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
 func TestAdminAppCoverAndFeatureImages(t *testing.T) {
 	router, token, _ := newMediaTestServer(t)
 

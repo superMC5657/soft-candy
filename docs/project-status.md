@@ -199,6 +199,28 @@
 - **计划外修复 ②**：修正 §2.5 版本比较错误示例「1.2.10 > 1.9.0」→「1.10.0 > 1.9.0」
   （数字分段语义下前者不成立，代码实现本来就正确，集成测试已覆盖）
 
+### 2.13 ✅ 双轴 code review 修复（2026-08-22）
+
+对 `f265173..4aeb96a`（smtp发信 → 仓库收尾共 7 个提交）跑 Standards / Spec 双轴 review，
+修复全部可执行发现；需求与验收记录见 `.scratch/code-review-fixes/spec.md`。
+
+- **SMTP 重复发信风险（Spec 轴最重）**：DATA 被服务端接受后 QUIT 失败不再报错——
+  原 `return client.Quit()` 会把已送达邮件表现为发送失败，支付回调重试即重复发信；
+  新增「DATA 接受后连接断开」集成测试覆盖
+- **上传 413 预检可绕过**：Content-Length 未知（chunked）时 `MaxBytesReader` 在
+  multipart 解析中兜底截断，`MaxBytesError` 映射 413；chunked 超大包测试覆盖
+- **详情页两处边界**：`publishedAt` 为 Go 零值序列化（`0001-01-01T00:00:00Z`）时
+  版本行不再渲染「0001-01-01 更新」；无 `downloadUrl` 时首屏隐藏整个按钮区容器
+- **五处去重**：`admin.js` 抽 `handleResponse`（401 踢回 / 错误整形单份）；
+  封面收敛为 `ProductCover.vue` 组件（卡片与详情页共用）；AdminApps 上传函数合并；
+  上传子目录收敛为 `api.UploadAppSubdir` 常量（目录与 URL 前缀同源）；
+  PG `CreateApp`/`UpdateApp` 的 features 写入循环收敛为 `insertAppFeatures`
+- **文档**：frontend-design.md §3.4 补主按钮放大变体（50px 系免费下载改版已验收设计）；
+  activation-email-auth spec 过期路径修正为 `docs/api-for-app/client-license.md`
+- 验证：`go build / vet / test ./...` 全绿（含两个新测试）；`npm run build` 通过；
+  PG 集成测试因本机 Docker 未运行跳过（`insertAppFeatures` 为等价搬运，SQL 未变，
+  待 Docker 可用时随全量集成测试回归）
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：双击仓库根目录 `dev.bat`，或

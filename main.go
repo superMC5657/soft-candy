@@ -152,7 +152,7 @@ func initAuthenticator(cfg *config.Config) *auth.Authenticator {
 // mountUploads 服务管理端上传的图片（本地磁盘 UPLOAD_DIR）。
 // 文件名随机、换图即换名，可按 immutable 永久缓存；备份时需要连同该目录一起备份。
 func mountUploads(r *gin.Engine, dir string) {
-	if err := os.MkdirAll(filepath.Join(dir, "apps"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, api.UploadAppSubdir), 0o755); err != nil {
 		log.Fatalf("创建上传目录失败: %v", err)
 	}
 	files := http.StripPrefix("/uploads/", http.FileServer(http.Dir(dir)))

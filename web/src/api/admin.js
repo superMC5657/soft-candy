@@ -13,6 +13,20 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY)
 }
 
+// 统一响应处理：401 踢回登录（可选）、错误整形；request 与 uploadImage 共用
+async function handleResponse(res, fallbackMsg, redirectOn401 = true) {
+  const data = await res.json().catch(() => null)
+  if (res.status === 401 && redirectOn401) {
+    clearToken()
+    window.location.href = '/admin/login'
+    throw new Error('会话已过期，请重新登录')
+  }
+  if (!res.ok) {
+    throw { status: res.status, error: data?.error ?? 'UNKNOWN', message: data?.message ?? `${fallbackMsg}（${res.status}）` }
+  }
+  return data
+}
+
 async function request(method, url, body, withAuth = true) {
   const headers = {}
   if (body) headers['Content-Type'] = 'application/json'
@@ -23,17 +37,7 @@ async function request(method, url, body, withAuth = true) {
     headers,
     body: body ? JSON.stringify(body) : undefined
   })
-  const data = await res.json().catch(() => null)
-
-  if (res.status === 401 && withAuth) {
-    clearToken()
-    window.location.href = '/admin/login'
-    throw new Error('会话已过期，请重新登录')
-  }
-  if (!res.ok) {
-    throw { status: res.status, error: data?.error ?? 'UNKNOWN', message: data?.message ?? `请求失败（${res.status}）` }
-  }
-  return data
+  return handleResponse(res, '请求失败', withAuth)
 }
 
 export function login({ password, code }) {
@@ -49,7 +53,7 @@ export const listApps = () => request('GET', '/api/v1/admin/apps')
 export const createApp = (payload) => request('POST', '/api/v1/admin/apps', payload)
 export const updateApp = (slug, payload) => request('PUT', `/api/v1/admin/apps/${slug}`, payload)
 
-// 图片上传（multipart，返回 { url }）；错误处理与 request 一致
+// 图片上传（multipart，返回 { url }）
 export async function uploadImage(file) {
   const form = new FormData()
   form.append('file', file)
@@ -58,16 +62,7 @@ export async function uploadImage(file) {
     headers: { Authorization: `Bearer ${getToken() ?? ''}` },
     body: form
   })
-  const data = await res.json().catch(() => null)
-  if (res.status === 401) {
-    clearToken()
-    window.location.href = '/admin/login'
-    throw new Error('会话已过期，请重新登录')
-  }
-  if (!res.ok) {
-    throw { status: res.status, error: data?.error ?? 'UNKNOWN', message: data?.message ?? `上传失败（${res.status}）` }
-  }
-  return data
+  return handleResponse(res, '上传失败')
 }
 
 // 订单

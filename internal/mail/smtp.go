@@ -69,7 +69,10 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("SMTP 提交报文失败: %w", err)
 	}
-	return client.Quit()
+	// 到这里邮件已被服务端接受。QUIT 只是礼貌收尾，失败不代表发送失败——
+	// 若返回错误，调用方重试会导致同一封邮件重复发送。
+	_ = client.Quit()
+	return nil
 }
 
 // tlsConfig STARTTLS 升级用：按主机名校验服务器证书。

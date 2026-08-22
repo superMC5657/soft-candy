@@ -69,35 +69,27 @@ const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
 const coverUploading = ref(false)
 const featureUploading = ref(-1)
 
-async function pickCover(e) {
+// 封面与功能点配图共用：选中文件即上传拿 URL，保存时只提交 URL；
+// assign 回填地址，onSettle 控制各自的"上传中"状态
+async function uploadAsset(e, assign, failMsg, onSettle) {
   const file = e.target.files?.[0]
   e.target.value = ''
   if (!file) return
-  coverUploading.value = true
+  onSettle(true)
   try {
     const { url } = await uploadImage(file)
-    form.coverImageUrl = url
+    assign(url)
   } catch (err) {
-    show(err.message ?? '封面上传失败', 'err')
+    show(err.message ?? failMsg, 'err')
   } finally {
-    coverUploading.value = false
+    onSettle(false)
   }
 }
 
-async function pickFeatureImage(i, e) {
-  const file = e.target.files?.[0]
-  e.target.value = ''
-  if (!file) return
-  featureUploading.value = i
-  try {
-    const { url } = await uploadImage(file)
-    form.features[i].imageUrl = url
-  } catch (err) {
-    show(err.message ?? '配图上传失败', 'err')
-  } finally {
-    featureUploading.value = -1
-  }
-}
+const pickCover = (e) => uploadAsset(e, (url) => (form.coverImageUrl = url), '封面上传失败', (v) => (coverUploading.value = v))
+
+const pickFeatureImage = (i, e) =>
+  uploadAsset(e, (url) => (form.features[i].imageUrl = url), '配图上传失败', (v) => (featureUploading.value = v ? i : -1))
 
 async function submit() {
   formError.value = ''

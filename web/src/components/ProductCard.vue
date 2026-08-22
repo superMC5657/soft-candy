@@ -1,26 +1,15 @@
 <script setup>
-import { ref } from 'vue'
-import AppWindowMock from './AppWindowMock.vue'
+import ProductCover from './ProductCover.vue'
 
 defineProps({
   product: { type: Object, required: true }
 })
-
-// 封面加载失败时回退自动生成的示意窗口
-const coverFailed = ref(false)
 </script>
 
 <template>
   <article class="card" data-reveal>
     <div class="shot">
-      <img
-        v-if="product.coverImageUrl && !coverFailed"
-        class="cover"
-        :src="product.coverImageUrl"
-        :alt="`${product.name} 封面`"
-        @error="coverFailed = true"
-      />
-      <AppWindowMock v-else :accent="product.accent" :title="product.name" />
+      <ProductCover :product="product" />
     </div>
     <h3 class="name">{{ product.name }}</h3>
     <p class="tagline">{{ product.tagline }}</p>
@@ -47,15 +36,6 @@ const coverFailed = ref(false)
   width: 100%;
   max-width: 400px;
   margin-bottom: 28px;
-}
-
-.cover {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-float);
 }
 
 .name {

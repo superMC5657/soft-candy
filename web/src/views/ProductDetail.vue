@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchAppBySlug, fetchLatestVersion } from '../api/products'
-import AppWindowMock from '../components/AppWindowMock.vue'
+import ProductCover from '../components/ProductCover.vue'
 import { useReveal } from '../composables/useReveal'
 
 const route = useRoute()
@@ -10,8 +10,7 @@ const product = ref(null)
 const loaded = ref(false)
 const latestVersion = ref(null)
 
-// 图片加载失败时回退：封面 → 自动生成的示意窗口，功能配图 → 纯文字布局
-const coverFailed = ref(false)
+// 功能配图加载失败时回退纯文字布局
 const failedImages = ref(new Set())
 
 function markImageFailed(url) {
@@ -22,15 +21,16 @@ function markImageFailed(url) {
 const versionLabel = computed(() => {
   const v = latestVersion.value
   if (!v) return ''
-  if (!v.publishedAt) return `当前版本 ${v.version}`
-  const d = new Date(v.publishedAt)
+  // Go 零值 time.Time 序列化为 "0001-01-01T00:00:00Z"（truthy 字符串），
+  // 时间戳非法或非正时视为无发布时间，只显示版本号不带日期
+  const d = v.publishedAt ? new Date(v.publishedAt) : null
+  if (!d || Number.isNaN(d.getTime()) || d.getTime() <= 0) return `当前版本 ${v.version}`
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   return `当前版本 ${v.version} · ${date} 更新`
 })
 
 const load = async () => {
   loaded.value = false
-  coverFailed.value = false
   failedImages.value = new Set()
   latestVersion.value = null
   product.value = await fetchAppBySlug(route.params.slug)
@@ -59,22 +59,16 @@ useReveal(loaded)
     <section class="hero">
       <div class="container hero-grid">
         <div class="shot" data-reveal>
-          <img
-            v-if="product.coverImageUrl && !coverFailed"
-            class="cover"
-            :src="product.coverImageUrl"
-            :alt="`${product.name} 封面`"
-            @error="coverFailed = true"
-          />
-          <AppWindowMock v-else :accent="product.accent" :title="product.name" large />
+          <!-- 按 slug 重挂载，产品切换时封面失败态随之重置 -->
+          <ProductCover :key="product.slug" :product="product" large />
         </div>
         <div class="info" data-reveal>
           <p class="eyebrow">{{ product.category }}</p>
           <h1>{{ product.name }}</h1>
           <p class="tagline">{{ product.tagline }}</p>
-          <div class="actions">
-            <!-- 未配置下载地址时隐藏按钮，不渲染空 href -->
-            <a v-if="product.downloadUrl" class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
+          <!-- 未配置下载地址时整个按钮区隐藏，不渲染空容器 -->
+          <div v-if="product.downloadUrl" class="actions">
+            <a class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
           </div>
           <p class="platform">无需注册 · Windows 10/11 · macOS 即将支持</p>
           <p v-if="versionLabel" class="version">{{ versionLabel }}</p>
@@ -139,15 +133,6 @@ useReveal(loaded)
 
 .shot {
   transform: translateY(4px);
-}
-
-.cover {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-float);
 }
 
 .eyebrow {

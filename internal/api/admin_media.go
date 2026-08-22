@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +18,10 @@ import (
 
 const maxImageBytes = 5 << 20 // 5MB
 
+// UploadAppSubdir 上传图片的本地子目录，同时构成对外 URL 前缀 /uploads/apps/；
+// main.go 的静态挂载与这里共用，避免目录与 URL 各写一份后漂移。
+const UploadAppSubdir = "apps"
+
 // imageExts 由嗅探出的真实 Content-Type 决定扩展名，不信任上传方声明的类型
 var imageExts = map[string]string{
 	"image/png":  ".png",
@@ -27,13 +32,20 @@ var imageExts = map[string]string{
 
 // adminUploadMedia POST /api/v1/admin/media（multipart，字段 file）
 func (s *Server) adminUploadMedia(c *gin.Context) {
-	// 解析 multipart 前先按 Content-Length 拒绝超大请求体，避免整包落盘临时文件
+	// 解析 multipart 前先按 Content-Length 拒绝超大请求体，避免整包落盘临时文件；
+	// Content-Length 未知（chunked，值为 -1）时预检失效，由 MaxBytesReader 在读取时兜底截断
 	if n := c.Request.ContentLength; n > maxImageBytes+64<<10 {
 		s.apiError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "图片不能超过 5MB")
 		return
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxImageBytes+64<<10)
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			s.apiError(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "图片不能超过 5MB")
+			return
+		}
 		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "缺少 file 字段")
 		return
 	}
@@ -60,7 +72,7 @@ func (s *Server) adminUploadMedia(c *gin.Context) {
 		return
 	}
 
-	dir := filepath.Join(s.Cfg.UploadDir, "apps")
+	dir := filepath.Join(s.Cfg.UploadDir, UploadAppSubdir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		s.serverError(c, err)
 		return
@@ -81,7 +93,7 @@ func (s *Server) adminUploadMedia(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{"url": "/uploads/apps/" + name})
+	c.JSON(http.StatusCreated, gin.H{"url": "/uploads/" + UploadAppSubdir + "/" + name})
 }
 
 func randomHex(n int) string {

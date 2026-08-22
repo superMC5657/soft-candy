@@ -244,6 +244,18 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+// insertAppFeatures 按位置全量写入产品的功能点（CreateApp / UpdateApp 共用）
+func (s *PostgresStore) insertAppFeatures(ctx context.Context, app *App) error {
+	for i, f := range app.Features {
+		if _, err := s.pool.Exec(ctx,
+			`INSERT INTO app_features (app_id, position, title, text, image_url) VALUES ($1, $2, $3, $4, $5)`,
+			app.ID, i, f.Title, f.Text, f.ImageURL); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
 		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, cover_image_url, download_url, on_sale, activation_limit, default_license_level)
@@ -257,14 +269,7 @@ func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 	if err != nil {
 		return err
 	}
-	for i, f := range app.Features {
-		if _, err := s.pool.Exec(ctx,
-			`INSERT INTO app_features (app_id, position, title, text, image_url) VALUES ($1, $2, $3, $4, $5)`,
-			app.ID, i, f.Title, f.Text, f.ImageURL); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.insertAppFeatures(ctx, app)
 }
 
 func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
@@ -284,14 +289,7 @@ func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM app_features WHERE app_id = $1`, app.ID); err != nil {
 		return err
 	}
-	for i, f := range app.Features {
-		if _, err := s.pool.Exec(ctx,
-			`INSERT INTO app_features (app_id, position, title, text, image_url) VALUES ($1, $2, $3, $4, $5)`,
-			app.ID, i, f.Title, f.Text, f.ImageURL); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.insertAppFeatures(ctx, app)
 }
 
 func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order, int, error) {
