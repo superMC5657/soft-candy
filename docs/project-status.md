@@ -318,8 +318,9 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 - **邮件异步队列**（`internal/mail/queue.go`）：`mail.Queue` 包装底层 Sender，`Send` 只入队立即返回，
   后台 worker 串行发送，失败按指数退避重试（1s→2s→4s…，上限 5 分钟，最多 5 次）后丢弃并记日志；
   `main.go` 统一接入（`console` / `smtp` 均生效），支付回调、补发、退款邮件不再被 SMTP 阻塞；
-  优雅关停时先 drain 队列再退出（超时丢弃剩余）。**边界**：队列在内存中，进程退出时未发完的邮件丢失——
-  邮件只是辅助送达通道（页面展示为主），可接受；持久化队列留作后续演进
+  优雅关停时先 drain 队列再退出（独立 5s 预算，超时丢弃剩余；评审修复见 2.20）。
+  **边界**：队列在内存中，进程退出时未发完的邮件丢失——邮件只是辅助送达通道（页面展示为主），可接受；
+  持久化队列留作后续演进
 - **埋点鉴权**：`apps.analytics_token` 列（幂等迁移）+ Store `SetAnalyticsToken`（双实现）；
   管理后台产品列表新增「埋点 Token」按钮，`POST /admin/apps/{slug}/analytics-token` 生成 32 字节随机
   hex（旧 token 立即失效），弹窗展示供复制到客户端；产品配置 token 后上报必须携带
@@ -333,6 +334,21 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   全绿，`npm run build` 通过
 - **文档**：`docs/tracking-design.md` §6/§6.1/§7、`docs/api-for-app/client-analytics.md`（鉴权与限流）、
   `docs/api.md`（埋点接口 + admin analytics-token 端点）同步更新
+
+### 2.20 ✅ 邮件队列关停竞态修复（2026-08-25）
+
+评审复现并修复两处优雅关停缺陷（需求仍记录在 `.scratch/mail-queue-analytics-auth/spec.md`）：
+
+- **P1 关闭后重试 panic**：`internal/mail/queue.go` 原 `Close()` 直接 `close(q.ch)`，worker
+  在 SMTP 发送失败后的重试入队会对已关闭 channel 非阻塞 send，Go 会选中 send case 并触发
+  `send on closed channel` 进程 panic；`Send` 也存在 closed 检查与 close 之间的竞态窗口。
+  新增 `sendMu` 串行化入队/重试与关闭，关闭后失败邮件以 `ErrQueueClosed` 丢弃，不再放回队列
+- **P3 drain 与 HTTP 关停共用 5s 预算**：`main.go` 原复用 `shutdownCtx` 调 `q.Close`，
+  慢 HTTP 请求耗尽预算后队列会零秒排空；现为 `q.Close` 单独创建 5s context
+- **回归测试**：`internal/mail/queue_test.go` 新增
+  `TestQueueRetryDuringCloseDropsWithoutPanic`（稳定复现关闭期间失败重试）与
+  `TestQueueConcurrentSendAndCloseDoesNotPanic`（Send 与 Close 并发窗口）；
+  `go test ./...`、`go vet ./...` 全绿
 
 ## 3. 当前本地运行方式
 

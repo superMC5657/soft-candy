@@ -14,11 +14,11 @@ var ErrQueueClosed = errors.New("mail queue closed")
 
 // QueueConfig 控制异步发信队列的参数，零值使用默认值（见 NewQueue）。
 type QueueConfig struct {
-	Capacity    int           // 队列容量，默认 1024
-	Workers     int           // 并发 worker 数，默认 1（SMTP 单连接串行发送最稳）
-	MaxAttempts int           // 单个邮件最大尝试次数（含首次），默认 5
-	RetryBase   time.Duration // 首次失败退避时长，默认 1s，之后每次翻倍
-	RetryMax    time.Duration // 退避时长上限，默认 5 分钟
+	Capacity    int                                 // 队列容量，默认 1024
+	Workers     int                                 // 并发 worker 数，默认 1（SMTP 单连接串行发送最稳）
+	MaxAttempts int                                 // 单个邮件最大尝试次数（含首次），默认 5
+	RetryBase   time.Duration                       // 首次失败退避时长，默认 1s，之后每次翻倍
+	RetryMax    time.Duration                       // 退避时长上限，默认 5 分钟
 	OnDropped   func(to, subject string, err error) // 超限丢弃回调，默认记日志
 }
 
@@ -33,6 +33,7 @@ type Queue struct {
 	cfg    QueueConfig
 	ch     chan queuedMail
 	closed atomic.Bool
+	sendMu sync.Mutex // 序列化入队与 Close，避免任何发送落在已关闭 channel 上
 	wg     sync.WaitGroup
 }
 
@@ -78,6 +79,8 @@ func NewQueue(sender Sender, cfg QueueConfig) *Queue {
 // Send 把邮件放入队列立即返回；仅队列已关闭时返回 ErrQueueClosed。
 // 入队成功不代表发送成功，发送结果由 worker 决定（重试或丢弃）。
 func (q *Queue) Send(_ context.Context, to, subject, body string) error {
+	q.sendMu.Lock()
+	defer q.sendMu.Unlock()
 	if q.closed.Load() {
 		return ErrQueueClosed
 	}
@@ -97,10 +100,13 @@ func (q *Queue) Name() string { return q.sender.Name() }
 // Close 优雅关停：停止接收新邮件，等待 worker 把队列中已入队的邮件发送完
 // （含重试），最多等待 ctx 超时；超时后剩余邮件丢弃。
 func (q *Queue) Close(ctx context.Context) {
+	q.sendMu.Lock()
 	if !q.closed.CompareAndSwap(false, true) {
+		q.sendMu.Unlock()
 		return
 	}
 	close(q.ch)
+	q.sendMu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		q.wg.Wait()
@@ -131,9 +137,17 @@ func (q *Queue) worker() {
 				backoff = q.cfg.RetryMax
 			}
 			m.nextAt = time.Now().Add(backoff)
+			q.sendMu.Lock()
+			if q.closed.Load() {
+				q.sendMu.Unlock()
+				q.cfg.OnDropped(m.to, m.subject, ErrQueueClosed)
+				continue
+			}
 			select {
 			case q.ch <- m:
+				q.sendMu.Unlock()
 			default:
+				q.sendMu.Unlock()
 				q.cfg.OnDropped(m.to, m.subject, errors.New("retry queue full"))
 			}
 		}

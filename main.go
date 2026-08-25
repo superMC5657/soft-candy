@@ -101,9 +101,11 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("关停异常: %v", err)
 	}
-	// 等待邮件队列把已入队的邮件发完（最多 5s，超时丢弃剩余）
+	// 等待邮件队列把已入队的邮件发完（独立 5s 预算，避免被 HTTP 关停耗尽；超时丢弃剩余）
+	queueCtx, queueCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer queueCancel()
 	if q, ok := mailSender.(*mail.Queue); ok {
-		q.Close(shutdownCtx)
+		q.Close(queueCtx)
 	}
 }
 

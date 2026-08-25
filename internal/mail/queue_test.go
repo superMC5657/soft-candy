@@ -19,6 +19,22 @@ type mailCall struct {
 	to, subject, body string
 }
 
+// gatedSender 可让测试控制首次发送何时返回失败，用来稳定复现 Close 期间的重试路径。
+type gatedSender struct {
+	started chan struct{}
+	release chan struct{}
+	calls   int
+}
+
+func (s *gatedSender) Name() string { return "gated" }
+
+func (s *gatedSender) Send(_ context.Context, to, subject, body string) error {
+	s.calls++
+	s.started <- struct{}{}
+	<-s.release
+	return errors.New("smtp 临时失败")
+}
+
 func (f *fakeSender) Name() string { return "fake" }
 
 func (f *fakeSender) Send(_ context.Context, to, subject, body string) error {
@@ -118,6 +134,56 @@ func TestQueueCloseDrains(t *testing.T) {
 	// 关闭后不再接收新邮件
 	if err := q.Send(context.Background(), "e@example.com", "关闭后", "正文"); !errors.Is(err, ErrQueueClosed) {
 		t.Errorf("关闭后 Send err = %v, want ErrQueueClosed", err)
+	}
+}
+
+// TestQueueRetryDuringCloseDropsWithoutPanic 验证 Close 已关闭 channel 后，
+// worker 的失败重试路径直接丢弃，不会触发 send on closed channel。
+func TestQueueRetryDuringCloseDropsWithoutPanic(t *testing.T) {
+	f := &gatedSender{started: make(chan struct{}, 1), release: make(chan struct{})}
+	var droppedErr error
+	cfg := fastQueueConfig()
+	cfg.OnDropped = func(to, subject string, err error) {
+		droppedErr = err
+	}
+	q := NewQueue(f, cfg)
+	if err := q.Send(context.Background(), "close-retry@example.com", "重试", "正文"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	<-f.started
+
+	closeDone := make(chan struct{})
+	go func() {
+		q.Close(context.Background())
+		close(closeDone)
+	}()
+	waitFor(t, func() bool { return q.closed.Load() })
+	close(f.release)
+	<-closeDone
+
+	if droppedErr == nil || !errors.Is(droppedErr, ErrQueueClosed) {
+		t.Errorf("关停期间重试丢弃原因 = %v, want ErrQueueClosed", droppedErr)
+	}
+	if f.calls != 1 {
+		t.Errorf("发送尝试次数 = %d, want 1", f.calls)
+	}
+}
+
+// TestQueueConcurrentSendAndCloseDoesNotPanic 覆盖 Send 与 Close 并发时
+// closed.Load 通过后 channel 已被关闭的窗口。
+func TestQueueConcurrentSendAndCloseDoesNotPanic(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		q := NewQueue(&fakeSender{}, fastQueueConfig())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for j := 0; j < 200; j++ {
+				_ = q.Send(context.Background(), "close-race@example.com", "并发", "正文")
+			}
+		}()
+		time.Sleep(time.Microsecond)
+		q.Close(context.Background())
+		<-done
 	}
 }
 
