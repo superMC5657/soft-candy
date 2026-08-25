@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS apps (
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 2;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS default_license_level TEXT NOT NULL DEFAULT 'pro';
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS cover_image_url TEXT NOT NULL DEFAULT '';
+-- 埋点上报鉴权 token：空 = 不校验（兼容已接入客户端）；管理后台生成后，
+-- 客户端上报须携带 Authorization: Bearer <token>，否则 401（见 docs/tracking-design.md）
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS analytics_token TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS app_features (
     id       BIGSERIAL PRIMARY KEY,

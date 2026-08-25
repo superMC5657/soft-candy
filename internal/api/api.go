@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,16 +35,23 @@ type Server struct {
 	Auth      *auth.Authenticator // 管理后台认证器（nil 时管理端不可用）
 	Analytics *analytics.Registry // 埋点组件注册表（nil 时默认为日志组件）
 	ipLimiter *ipLimiter
+	// analyticsLimiter 是埋点上报限流器（按 产品+IP 维度）；nil 时关闭限流
+	analyticsLimiter *ipLimiter
 }
+
+// analyticsRateLimitPerMin 是单个产品单个 IP 每分钟允许的埋点上报次数上限。
+// 会话统计上报是低频请求（如会话结束时一次），60/min 足够宽松。
+const analyticsRateLimitPerMin = 60
 
 func NewServer(cfg *config.Config, st store.Store, provider pay.Provider, sender mail.Sender) *Server {
 	return &Server{
-		Cfg:       cfg,
-		Store:     st,
-		Pay:       provider,
-		Mail:      sender,
-		Analytics: analytics.NewRegistry(nil),
-		ipLimiter: NewIPLimiter(10*time.Minute, 10),
+		Cfg:              cfg,
+		Store:            st,
+		Pay:              provider,
+		Mail:             sender,
+		Analytics:        analytics.NewRegistry(nil),
+		ipLimiter:        NewIPLimiter(10*time.Minute, 10),
+		analyticsLimiter: NewIPLimiter(time.Minute, analyticsRateLimitPerMin),
 	}
 }
 
@@ -75,6 +83,10 @@ func (s *Server) listApps(c *gin.Context) {
 		s.serverError(c, err)
 		return
 	}
+	// 公开接口不暴露埋点 token（仅管理端可见）
+	for i := range apps {
+		apps[i].AnalyticsToken = ""
+	}
 	c.JSON(http.StatusOK, apps)
 }
 
@@ -88,11 +100,14 @@ func (s *Server) getApp(c *gin.Context) {
 		s.serverError(c, err)
 		return
 	}
+	app.AnalyticsToken = "" // 公开接口不暴露埋点 token
 	c.JSON(http.StatusOK, app)
 }
 
 // receiveAnalytics 接收应用会话/行为埋点，并按 appSlug 交给对应的解析组件处理。
 // 校验产品存在后注入 AppID，组件解析出 canonical Event 后由 Sink 落库（见 tracking-design.md）。
+// 鉴权：产品配置了 analytics_token（管理后台生成）后必须携带 Authorization: Bearer <token>，
+// 否则 401；限流：单产品单 IP 每分钟最多 analyticsRateLimitPerMin 次，超出 429。
 func (s *Server) receiveAnalytics(c *gin.Context) {
 	appSlug := c.Param("slug")
 	app, err := s.Store.GetAppBySlug(c.Request.Context(), appSlug)
@@ -102,6 +117,21 @@ func (s *Server) receiveAnalytics(c *gin.Context) {
 			return
 		}
 		s.serverError(c, err)
+		return
+	}
+
+	// 埋点鉴权：token 为空时不校验（兼容已接入客户端）；非空时必须匹配
+	if app.AnalyticsToken != "" {
+		got, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		if !ok || got != app.AnalyticsToken {
+			s.apiError(c, http.StatusUnauthorized, "UNAUTHORIZED", "埋点 token 缺失或不正确")
+			return
+		}
+	}
+
+	// 埋点限流：按 产品+IP 维度滑动窗口，鉴权通过后计数
+	if s.analyticsLimiter != nil && !s.analyticsLimiter.AllowKey(appSlug+"|"+c.ClientIP()) {
+		s.apiError(c, http.StatusTooManyRequests, "RATE_LIMITED", "上报过于频繁，请稍后再试")
 		return
 	}
 
@@ -331,8 +361,9 @@ func genOrderNo() string {
 	return "SC" + strconv.FormatInt(time.Now().UnixMilli(), 10) + fmt.Sprintf("%06d", r%1000000)
 }
 
-// ipLimiter 是简易内存 IP 限流：滑动窗口内最多 max 次下单。
+// ipLimiter 是简易内存限流：滑动窗口内最多 max 次。
 // 单机部署足够；多实例部署时换 Redis 实现。
+// Allow(ip) 与 AllowKey(key) 共用：订单用 Allow（纯 IP），埋点用 AllowKey（产品+IP 复合键）。
 type ipLimiter struct {
 	mu     sync.Mutex
 	hits   map[string][]time.Time
@@ -345,19 +376,23 @@ func NewIPLimiter(window time.Duration, max int) *ipLimiter {
 }
 
 func (l *ipLimiter) Allow(ip string) bool {
+	return l.AllowKey(ip)
+}
+
+func (l *ipLimiter) AllowKey(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	cutoff := time.Now().Add(-l.window)
-	recent := l.hits[ip][:0:0]
-	for _, t := range l.hits[ip] {
+	recent := l.hits[key][:0:0]
+	for _, t := range l.hits[key] {
 		if t.After(cutoff) {
 			recent = append(recent, t)
 		}
 	}
 	if len(recent) >= l.max {
-		l.hits[ip] = recent
+		l.hits[key] = recent
 		return false
 	}
-	l.hits[ip] = append(recent, time.Now())
+	l.hits[key] = append(recent, time.Now())
 	return true
 }

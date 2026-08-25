@@ -168,9 +168,9 @@ server.Analytics.Register("my-app", &MyAppComponent{})
 - ✅ 增加 `tracking_events` 表落库（通用字段 + payload JSONB 保留原始负载）
 - ✅ 管理端数据看板（`GET /api/v1/admin/analytics/summary` + `/admin/analytics` 页面，
   `.scratch/analytics-dashboard/spec.md`）
+- ✅ per-app token 埋点鉴权与频率限制（见 §6.1；服务端字段校验随组件解析实现）
 - 增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook
 - 增加本地队列和失败重试，避免退出上报或瞬时网络问题丢数据
-- 增加 per-app token、频率限制和服务端字段校验
 
 ## 6.1 落库与看板（2026-08-25 已实现）
 
@@ -201,12 +201,19 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
 - **看板契约与窗口**：API 返回 camelCase JSON（`appSlug` / `days` / `totals` / `daily` /
   `byLicense` / `byVersion` / `byOS`，数组元素为 `date`+`sessions` 或 `key`+`count`）；
   概览、趋势与分组统一从本地自然日窗口（今天零点往前 `days-1` 天）起算，避免滚动窗口口径不一致
+- **埋点鉴权与限流（2026-08-25 随邮件队列一起补齐）**：管理后台产品列表「埋点 Token」按钮
+  生成 32 字节随机 hex token（`POST /admin/apps/{slug}/analytics-token`），存储于
+  `apps.analytics_token`；产品配置 token 后上报必须携带 `Authorization: Bearer <token>`，
+  缺失/错误返回 `401 UNAUTHORIZED`，旧 token 生成即失效；token 为空的产品不校验（兼容已接入客户端）。
+  限流：单产品单 IP 滑动窗口每分钟最多 60 次，超出 `429 RATE_LIMITED`（内存实现，单机部署足够）。
+  公开接口（`GET /apps` / `GET /apps/{slug}`）返回前剥离 token，仅管理端可见。
 
 ## 7. 当前边界
 
 - 应用不存在或已下架时返回 `404 APP_NOT_FOUND`。
 - 请求体不是 JSON 对象或读取失败时返回 `400 INVALID_ANALYTICS`。
 - 单次埋点超过 1MB 时返回 `413 PAYLOAD_TOO_LARGE`。
+- 产品配置了 `analytics_token` 后，缺失或错误 token 返回 `401 UNAUTHORIZED`（见 §6.1）。
+- 单产品单 IP 每分钟超过 60 次上报返回 `429 RATE_LIMITED`（见 §6.1）。
 - 组件处理失败时返回 `502 ANALYTICS_PROCESSING_FAILED`。
 - 已落库 `tracking_events`（canonical event，落库失败忽略不阻塞上报）；尚未做失败重试与本地队列。
-- 尚未做埋点鉴权（per-app token）与频率限制。

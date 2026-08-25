@@ -97,7 +97,7 @@ func (s *PostgresStore) GetAppBySlug(ctx context.Context, slug string) (*App, er
 func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any) ([]App, error) {
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
 		SELECT a.id, a.slug, a.name, a.category, a.tagline, a.description, a.price, a.accent, a.cover_image_url, a.download_url, a.on_sale,
-		       a.activation_limit, a.default_license_level
+		       a.activation_limit, a.default_license_level, a.analytics_token
 		FROM apps a %s`, where), args...)
 	if err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any
 	ids := make([]int64, 0)
 	for rows.Next() {
 		var a App
-		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.CoverImageURL, &a.DownloadURL, &a.OnSale, &a.ActivationLimit, &a.DefaultLicenseLevel); err != nil {
+		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.CoverImageURL, &a.DownloadURL, &a.OnSale, &a.ActivationLimit, &a.DefaultLicenseLevel, &a.AnalyticsToken); err != nil {
 			return nil, err
 		}
 		a.Features = []Feature{}
@@ -295,10 +295,11 @@ func (s *PostgresStore) insertAppFeatures(ctx context.Context, app *App) error {
 
 func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, cover_image_url, download_url, on_sale, activation_limit, default_license_level)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, cover_image_url, download_url, on_sale, activation_limit, default_license_level, analytics_token)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
 		app.Slug, app.Name, app.Category, app.Tagline, app.Description,
 		app.Price, app.Accent, app.CoverImageURL, app.DownloadURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
+		app.AnalyticsToken,
 	).Scan(&app.ID)
 	if isUniqueViolation(err) {
 		return ErrDuplicate
@@ -327,6 +328,17 @@ func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
 		return err
 	}
 	return s.insertAppFeatures(ctx, app)
+}
+
+// SetAnalyticsToken 设置产品的埋点上报鉴权 token（空 = 关闭鉴权）。
+func (s *PostgresStore) SetAnalyticsToken(ctx context.Context, slug, token string) error {
+	var id int64
+	err := s.pool.QueryRow(ctx,
+		`UPDATE apps SET analytics_token = $2 WHERE slug = $1 RETURNING id`, slug, token).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
 }
 
 // DeleteApp 物理删除产品。orders / cdks 无 ON DELETE CASCADE，有引用时拒绝删除以保留交易审计；

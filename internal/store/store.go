@@ -44,6 +44,9 @@ type App struct {
 	ActivationLimit     int       `json:"activationLimit"`
 	DefaultLicenseLevel string    `json:"defaultLicenseLevel"`
 	Features            []Feature `json:"features"`
+	// AnalyticsToken 是埋点上报鉴权 token（空 = 不校验，兼容已接入客户端）。
+	// 仅管理端可见（ListAllApps）；公开 listApps/getApp 返回前会被剥离。
+	AnalyticsToken string `json:"analyticsToken,omitempty"`
 }
 
 type Order struct {
@@ -200,6 +203,8 @@ type Store interface {
 	ListAllApps(ctx context.Context) ([]App, error) // 含已下架
 	CreateApp(ctx context.Context, app *App) error
 	UpdateApp(ctx context.Context, app *App) error // 按 slug 更新（含上下架）并整体替换 features
+	// SetAnalyticsToken 设置产品的埋点上报鉴权 token（空 = 不校验），不存在返回 ErrNotFound。
+	SetAnalyticsToken(ctx context.Context, slug, token string) error
 	// DeleteApp 物理删除产品（app_features/app_license_levels/app_versions/tracking_events 级联清理）。
 	// 已有订单或激活码引用时返回 ErrAppHasReferences（保留交易审计）。
 	DeleteApp(ctx context.Context, slug string) error

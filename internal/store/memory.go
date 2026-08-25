@@ -104,6 +104,18 @@ func (s *MemoryStore) UpdateApp(_ context.Context, app *App) error {
 	return nil
 }
 
+// SetAnalyticsToken 设置产品的埋点上报鉴权 token（空 = 关闭鉴权），语义与 Postgres 一致。
+func (s *MemoryStore) SetAnalyticsToken(_ context.Context, slug, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, ok := s.appBySlug[slug]
+	if !ok {
+		return ErrNotFound
+	}
+	s.apps[idx].AnalyticsToken = token
+	return nil
+}
+
 // DeleteApp 物理删除产品：已有订单或激活码引用时拒绝（保留交易审计）；
 // 同时清理该产品的授权等级、版本条目与埋点（与 Postgres ON DELETE CASCADE 语义一致）。
 func (s *MemoryStore) DeleteApp(_ context.Context, slug string) error {

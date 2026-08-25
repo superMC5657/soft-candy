@@ -1,10 +1,16 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { listApps, createApp, updateApp, uploadImage, deleteApp } from '../../api/admin'
+import { listApps, createApp, updateApp, uploadImage, deleteApp, generateAnalyticsToken } from '../../api/admin'
 
 const apps = ref([])
 const notice = ref('')
 const noticeKind = ref('ok')
+
+// 埋点 token 弹窗：生成后展示，供复制到客户端配置
+const tokenDialog = ref(false)
+const tokenApp = ref('')
+const tokenValue = ref('')
+const tokenGenerating = ref(false)
 
 const emptyForm = () => ({
   slug: '',
@@ -138,6 +144,27 @@ async function removeApp(app) {
   }
 }
 
+// 生成/重置埋点 token：重置后客户端必须带新 token 上报，旧 token 立即失效
+async function genToken(app) {
+  tokenGenerating.value = true
+  tokenApp.value = app.name
+  try {
+    const { analyticsToken } = await generateAnalyticsToken(app.slug)
+    tokenValue.value = analyticsToken
+    tokenDialog.value = true
+    show(`已生成 ${app.name} 的埋点上报 token`)
+  } catch (e) {
+    show(e.message ?? '生成失败', 'err')
+  } finally {
+    tokenGenerating.value = false
+  }
+}
+
+function copyToken() {
+  navigator.clipboard?.writeText(tokenValue.value).catch(() => {})
+  show('token 已复制，请配置到客户端')
+}
+
 onMounted(load)
 </script>
 
@@ -184,11 +211,30 @@ onMounted(load)
             <td class="ops">
               <button type="button" @click="openEdit(app)">编辑</button>
               <button type="button" @click="toggleSale(app)">{{ app.onSale ? '下架' : '上架' }}</button>
+              <button type="button" :disabled="tokenGenerating" @click="genToken(app)">埋点 Token</button>
               <button type="button" class="danger" :disabled="deleting" @click="removeApp(app)">删除</button>
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- 埋点 token 弹窗 -->
+    <div v-if="tokenDialog" class="dialog-mask" @click.self="tokenDialog = false">
+      <div class="dialog">
+        <h3>埋点上报 Token · {{ tokenApp }}</h3>
+        <p class="dialog-hint">
+          生成后该产品的客户端上报必须携带 <code>Authorization: Bearer &lt;token&gt;</code>，否则返回 401；
+          旧 token 立即失效。请复制到客户端配置文件（如 image-viewer 的 <code>tauri.conf.json</code>）。
+        </p>
+        <div class="token-row">
+          <code class="token-value">{{ tokenValue }}</code>
+          <button type="button" class="btn btn-secondary" @click="copyToken">复制</button>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-primary" @click="tokenDialog = false">完成</button>
+        </div>
+      </div>
     </div>
 
     <!-- 表单模式 -->
@@ -648,5 +694,73 @@ textarea:focus {
 
 .form-actions .btn:disabled {
   opacity: 0.6;
+}
+
+/* 埋点 token 弹窗 */
+.dialog-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.dialog {
+  background: var(--bg-primary);
+  border-radius: var(--radius-card);
+  padding: 28px;
+  max-width: 560px;
+  width: calc(100vw - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dialog h3 {
+  font-size: 18px;
+}
+
+.dialog-hint {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.dialog-hint code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--bg-alt);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.token-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.token-value {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  word-break: break-all;
+  background: var(--bg-alt);
+  border: 1px solid #e8e8ed;
+  border-radius: var(--radius-field);
+  padding: 10px 12px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dialog-actions .btn {
+  height: 38px;
+  padding: 0 24px;
+  font-size: 14px;
 }
 </style>

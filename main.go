@@ -46,6 +46,9 @@ func main() {
 		log.Fatalf("支付渠道初始化失败: %v", err)
 	}
 	mailSender := initMailSender(cfg)
+	// 异步发信队列：Send 只入队立即返回，worker 串行发送 + 失败指数退避重试，
+	// 支付回调/补发/退款不再被 SMTP 阻塞；关停时先 drain 队列。
+	mailSender = mail.NewQueue(mailSender, mail.QueueConfig{})
 
 	log.Printf("启动配置: store=%s payment=%s mail=%s", cfg.StoreDriver, payProvider.Name(), mailSender.Name())
 
@@ -97,6 +100,10 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("关停异常: %v", err)
+	}
+	// 等待邮件队列把已入队的邮件发完（最多 5s，超时丢弃剩余）
+	if q, ok := mailSender.(*mail.Queue); ok {
+		q.Close(shutdownCtx)
 	}
 }
 

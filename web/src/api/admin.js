@@ -53,6 +53,8 @@ export const listApps = () => request('GET', '/api/v1/admin/apps')
 export const createApp = (payload) => request('POST', '/api/v1/admin/apps', payload)
 export const updateApp = (slug, payload) => request('PUT', `/api/v1/admin/apps/${slug}`, payload)
 export const deleteApp = (slug) => request('DELETE', `/api/v1/admin/apps/${encodeURIComponent(slug)}`)
+// 埋点上报鉴权 token（生成后客户端须带 Bearer 上报，见 docs/tracking-design.md）
+export const generateAnalyticsToken = (slug) => request('POST', `/api/v1/admin/apps/${slug}/analytics-token`)
 
 // 图片上传（multipart，返回 { url }）
 export async function uploadImage(file) {

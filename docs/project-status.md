@@ -32,7 +32,7 @@
 | 邮件送达 CDK | ✅ 代码完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；待真实授权码实测（`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
-| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）；埋点鉴权/频率限制未做 |
+| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）；per-app token 鉴权与频率限制已完成（见 2.19） |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -241,7 +241,7 @@
   未配置时打印指引；`.env.example` 补 SMTP_PASS 注释（授权码 ≠ 登录密码）
 - **QUIT 语义修正（2026-08-22，随 2.13 code review）**：DATA 被服务端接受后 QUIT 失败不再报错，
   避免把已送达邮件表现为发送失败导致支付回调重试重复发信；新增「DATA 接受后直接断开」测试覆盖
-- 未完成：真实授权码实测（需用户侧 QQ 邮箱授权码，见 4.2）；支付回调异步发信/失败重试队列（后续演进）
+- 未完成：真实授权码实测（需用户侧 QQ 邮箱授权码，见 4.2）；失败重试的**持久化**队列（内存异步队列已完成，见 2.19）
 
 ### 2.15 ✅ 补写根目录 README（2026-08-23）
 
@@ -308,7 +308,28 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   Memory `DeleteApp` 级联清理 `trackingEvents`，与 Postgres `ON DELETE CASCADE` 一致；
   概览/趋势/分组统一从本地自然日零点起算（新增 camelCase 原始 JSON 断言、Memory 删除级联测试、
   双实现跨日边界测试）
-- **未做**：per-app token 鉴权、频率限制、失败重试队列、Web/Wails SDK、外部平台导出
+- **未做**：失败重试队列、Web/Wails SDK、外部平台导出
+
+### 2.19 ✅ 邮件异步发信 + 埋点鉴权与限流（2026-08-25）
+
+- **邮件异步队列**（`internal/mail/queue.go`）：`mail.Queue` 包装底层 Sender，`Send` 只入队立即返回，
+  后台 worker 串行发送，失败按指数退避重试（1s→2s→4s…，上限 5 分钟，最多 5 次）后丢弃并记日志；
+  `main.go` 统一接入（`console` / `smtp` 均生效），支付回调、补发、退款邮件不再被 SMTP 阻塞；
+  优雅关停时先 drain 队列再退出（超时丢弃剩余）。**边界**：队列在内存中，进程退出时未发完的邮件丢失——
+  邮件只是辅助送达通道（页面展示为主），可接受；持久化队列留作后续演进
+- **埋点鉴权**：`apps.analytics_token` 列（幂等迁移）+ Store `SetAnalyticsToken`（双实现）；
+  管理后台产品列表新增「埋点 Token」按钮，`POST /admin/apps/{slug}/analytics-token` 生成 32 字节随机
+  hex（旧 token 立即失效），弹窗展示供复制到客户端；产品配置 token 后上报必须携带
+  `Authorization: Bearer <token>`，缺失/错误 `401 UNAUTHORIZED`；token 为空不校验（兼容已接入客户端）；
+  公开接口 `GET /apps`、`GET /apps/{slug}` 返回前剥离 token，仅管理端可见
+- **埋点限流**：`ipLimiter` 增加 `AllowKey`（产品+IP 复合键），单产品单 IP 滑动窗口每分钟最多 60 次，
+  超出 `429 RATE_LIMITED`；鉴权通过后才计数
+- **测试**：`internal/mail/queue_test.go`（异步送达/重试成功/超限丢弃/Close drain 与拒收）；
+  `internal/api/analytics_auth_test.go`（鉴权 401 三态、限流 429 与跨产品互不影响、
+  管理端生成 token → 公开接口不暴露 → 客户端带新 token 上报、404）；`go build / vet / test ./...`
+  全绿，`npm run build` 通过
+- **文档**：`docs/tracking-design.md` §6/§6.1/§7、`docs/api-for-app/client-analytics.md`（鉴权与限流）、
+  `docs/api.md`（埋点接口 + admin analytics-token 端点）同步更新
 
 ## 3. 当前本地运行方式
 
@@ -397,13 +418,13 @@ go build -o .dev/backend.exe .
 - 环境变量固化（管理员凭据、JWT 密钥、支付与 SMTP 凭据）
 - 单二进制构建流水线：`cd web && npm run build` → `go build`
 
-### 4.5 应用埋点（接口 + 落库 + 看板已完成，后续演进见 tracking-design.md 6.1）
+### 4.5 应用埋点（接口 + 落库 + 看板 + 鉴权限流已完成，后续演进见 tracking-design.md 6.1）
 
 - 设计稿：`docs/tracking-design.md`
 - 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、
   首个客户端（看图王）会话统计真实上报（见 2.16）、canonical event 落库 `tracking_events` +
-  管理端数据看板（见 2.18）
-- 未完成：per-app token 埋点鉴权、频率限制、失败重试队列、Web/Wails SDK、外部平台导出、
+  管理端数据看板（见 2.18）、per-app token 埋点鉴权与频率限制（见 2.19）
+- 未完成：失败重试队列、Web/Wails SDK、外部平台导出、
   更丰富看板维度（留存 / 功能使用分布）
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~

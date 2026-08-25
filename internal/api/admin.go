@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -33,6 +35,8 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			authed.POST("/apps", s.adminCreateApp)
 			authed.PUT("/apps/:slug", s.adminUpdateApp)
 			authed.DELETE("/apps/:slug", s.adminDeleteApp)
+			// 生成/重置产品的埋点上报鉴权 token（生成后客户端须带 Bearer 上报，见 tracking-design.md）
+			authed.POST("/apps/:slug/analytics-token", s.adminGenerateAnalyticsToken)
 
 			authed.GET("/orders", s.adminListOrders)
 			authed.POST("/orders/:orderNo/reissue-cdk", s.adminReissueCDK)
@@ -254,6 +258,27 @@ func (s *Server) adminDeleteApp(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": c.Param("slug")})
+}
+
+// adminGenerateAnalyticsToken 生成并保存产品的埋点上报鉴权 token（32 字节随机 hex）。
+// 生成后旧 token 立即失效，客户端须携带 Authorization: Bearer <新 token> 上报，
+// 否则 401（见 docs/tracking-design.md §7 边界）。
+func (s *Server) adminGenerateAnalyticsToken(c *gin.Context) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		s.serverError(c, err)
+		return
+	}
+	token := hex.EncodeToString(buf)
+	if err := s.Store.SetAnalyticsToken(c.Request.Context(), c.Param("slug"), token); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"slug": c.Param("slug"), "analyticsToken": token})
 }
 
 // ---------- 订单 ----------
