@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-23
+> 更新日期：2026-08-25
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -12,7 +12,7 @@
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
 | `docs/tracking-design.md` | 应用埋点上报与解析设计（已实现最小接收版本；完整解析/落库未实现） |
-| `docs/api-for-app/` | **应用接入文档目录**（给需要上架到软糖铺的 wails 应用）：`README.md` 接入总览与上架准备、`client-license.md` 授权激活/续验/注销、`client-update.md` 检查更新、`client-analytics.md` 埋点上报 |
+| `docs/api-for-app/` | **应用接入文档目录**（给需要上架到软糖铺的桌面应用，框架不限）：`README.md` 接入总览与上架准备、`client-license.md` 授权激活/续验/注销、`client-update.md` 检查更新、`client-analytics.md` 埋点上报 |
 | `docs/api.md` | API 契约（订单、支付、产品、管理后台；客户端接口为索引，细节在 `docs/api-for-app/`） |
 | ~~`docs/授权后端-Go多应用多Key方案.md`~~ | 方案文档已在 Ed25519 后端实现完成时删除（161d8ee），实现以代码与 `docs/api-for-app/client-license.md` 为准 |
 | `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
@@ -31,8 +31,8 @@
 | 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源；OSS 直传上传待做 |
 | 邮件送达 CDK | ✅ 代码完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；待真实授权码实测（`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
-| 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权 |
-| 应用埋点接收接口（预留） | ✅ 基础版完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；解析/落库未做 |
+| 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
+| 应用埋点接收接口（预留） | ✅ 基础版完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；解析/落库未做 |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -112,6 +112,7 @@
 - `POST /api/v1/apps/:slug/analytics`：统一接收应用埋点，按 appSlug 分发到 `internal/analytics` 注册表
 - 组件接口 `analytics.Component`：后续新应用只需注册自定义解析组件，无需改路由
 - image-viewer 小组件：按现有会话统计负载解析，当前只打印日志，不落库
+- 首个接入方（看图王）已完成客户端实现并真实上报（见 2.16）
 - 契约与错误码见 `docs/api-for-app/client-analytics.md`
 
 ### 2.8 激活码 + 邮箱双凭证鉴权
@@ -124,13 +125,13 @@
 - **退款拉黑**：退款/补发作废时记录拉黑时间与原因（`revoked_at` / `revoke_reason`，`refund`=退款拉黑 / `replace`=补发换码），并**同步解绑该订单全部设备**（Postgres 单事务）；管理后台 activations 展示黑名单信息；被拉黑激活码激活被拒（`422 CDK_UNAVAILABLE`）、续验被拒（`401 CDK_REVOKED`）、注销激活被拒（`422 CDK_UNAVAILABLE`）；黑名单不可解除
 - **注销激活**（`POST /api/v1/apps/:slug/deactivate`，双凭证扩展）：客户端提交 `code + deviceId + email`，邮箱匹配后解绑设备并释放可用次数；幂等返回 `200 { "unbound": true }`；解绑后该设备旧令牌在线续验被拒（`401 DEVICE_NOT_ACTIVATED`）
 - **续验顺序**：先 Ed25519 验签再比对邮箱 claim，避免凭错误码差异探测伪造令牌内容
-- **客户端接口文档**：`docs/api-for-app/client-license.md`（激活 / 验证 / 注销激活的请求、响应、错误码表、离线验签与接入流程，面向各 wails 应用）
+- **客户端接口文档**：`docs/api-for-app/client-license.md`（激活 / 验证 / 注销激活的请求、响应、错误码表、离线验签与接入流程，面向各桌面应用）
 - **决策**：不支持激活码转赠（用户确认可接受）；存量已激活设备需重新激活一次（客户端升级时引导）
 - 需求与过程记录见 `.scratch/activation-email-auth/spec.md`；双轴 code review（Standards/Spec）与修复记录见 `.scratch/activation-email-auth/code-review.md`；测试覆盖见 `internal/api/license_test.go`
 
 ### 2.9 ✅ 应用接入文档目录（docs/api-for-app/）
 
-- **定位**：`docs/api-for-app/` 是**给需要上架到软糖铺的应用（wails 客户端）准备的接入文档目录**，
+- **定位**：`docs/api-for-app/` 是**给需要上架到软糖铺的应用（桌面客户端，框架不限）准备的接入文档目录**，
   只描述客户端要调用的接口与行为约定；商店前后端之间的完整契约仍在 `docs/api.md`
 - 原先散在 `docs/api.md` 4.1–4.5 节的客户端接口细节（检查更新、激活/续验/注销、埋点上报）
   迁出为独立文档，`docs/api.md` 改为一张索引表指向本目录
@@ -248,6 +249,29 @@
 - 全部事实核对自源码（`main.go`、`go.mod`、`internal/config/config.go`、`scripts/`、`docker-compose.yml`、
   `web/package.json`、`internal/store/postgres_test.go`）；本文档索引已同步加入条目
 
+### 2.16 ✅ 首个真实客户端接入：看图王 image-viewer（2026-08-25）
+
+image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-viewer`）作为第一个真实桌面客户端接入
+软糖铺，**激活与埋点两端闭环已实测通过**。注意其技术栈是 Tauri 2 而非共识第 1 节建议的 wails——
+接口层（HTTP + Ed25519 JWT）与框架无关，本次接入同时验证了该前提（共识修订记录已同步，见 `docs/consensus.md`）。
+
+- **产品配置**：管理后台创建产品 `image-viewer`（名称「看图王」）与授权等级 `pro`（专业版）；
+  等级 Ed25519 公钥与客户端内置公钥一致（数据库存 SPKI DER，客户端 `tauri.conf.json` 存 raw 32 字节 base64，
+  同一密钥两种编码，客户端会自动解包）
+- **客户端授权**（`src-tauri/src/license.rs`）：完整实现激活 / 在线续验 / 注销激活 + 10s HTTP 超时；
+  Ed25519 JWT 离线验签、`license.json` 本地持久化、启动异步在线续验、网络失败不影响已付费用户；
+  「免费版门控」由许可证状态控制（跨文件夹浏览 + 预取缓存），dev 构建恒解锁便于调试
+- **配置固化**：`tauri.conf.json → plugins.store` 编译期配置（`apiBase` / `product` / `licenseLevel` /
+  `licensePublicKeys` / `activatePath` / `verifyPath` / `deactivatePath` / `analyticsPath`），
+  公钥支持 raw base64 / SPKI DER base64 / PEM 三种形态
+- **埋点**（`src-tauri/src/analytics.rs`）：会话统计，正常退出时上报（`RunEvent::ExitRequested` 阻塞发送 3s
+  超时），**只上报聚合统计不上报任何路径**（隐私单测兜底）；负载与服务端 `internal/analytics` 的
+  image-viewer 解析组件、`docs/api-for-app/client-analytics.md` 示例一致（客户端版本 0.5.0）
+- **实测数据**（soft-candy 开发库）：image-viewer 订单 5 笔（1 paid + 4 refunded，退款链路顺带验证）、
+  激活记录 1 条、产品与等级已配置
+- **未做**：image-viewer 尚未在管理后台发布版本（`GET /api/v1/apps/image-viewer/latest` 返回 404），
+  客户端「检查更新」联调待版本发布后跟进
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：
@@ -305,14 +329,12 @@ go build -o .dev/backend.exe .
 
 ## 4. 规划中工作（未完成）
 
-### 4.1 客户端接入激活系统（授权后端已完成）
+### 4.1 ✅ 客户端接入激活系统（首个 demo 已完成）
 
-| 事项 | 说明 |
-|---|---|
-| 应用公钥 | 管理后台生成/录入后，把对应等级公钥编译进各 wails 产品客户端 |
-| 客户端激活请求 | 客户端提交 `code + deviceId + level + email` 到 `POST /api/v1/apps/{slug}/activate`；`email` 必须为购买邮箱 |
-| 客户端续验 | 本地保存 JWT，周期调用 `POST /api/v1/apps/{slug}/verify`（带 `email`）；宽限期由客户端按 `exp` 自行实现。旧令牌（无 email claim）首次续验会被拒绝，需用购买邮箱重新激活 |
-| 客户端接入 | 各 wails 产品内实现激活窗口与授权校验模块 |
+看图王 image-viewer 已作为**首个客户端**完成激活 / 续验 / 注销接入与实测（见 2.16）：
+应用公钥已配置进客户端、激活请求带 `code + deviceId + level + email`、本地 JWT 离线验签 +
+启动在线续验、旧令牌（无 email claim）重新激活路径均已落地。此前的接入清单对 image-viewer 全部完成；
+其余产品（速记鸭、剪贴侠）客户端尚未开发，接入随真实产品一并推进（见 4.3）。
 
 ### 4.2 第三方服务真实接入
 
@@ -325,7 +347,9 @@ go build -o .dev/backend.exe .
 
 ### 4.3 真实产品
 
-- 速记鸭、剪贴侠目前仅有种子数据描述，wails 桌面应用本体尚未开发
+- **看图王 image-viewer**：Tauri 2 桌面客户端已在开发（`Z:\rust_workplace\image-viewer`），
+  已完成 soft-candy 激活 + 埋点接入（见 2.16）；M5 发布（NSIS 安装包、文件关联、检查更新联调）未开始
+- 速记鸭、剪贴侠：目前仅有种子数据描述，wails 桌面应用本体尚未开发
 - 需产出安装包、真实截图、版本号，并接入激活系统
 
 ### 4.4 生产部署（共识第 5 节）
@@ -335,10 +359,11 @@ go build -o .dev/backend.exe .
 - 环境变量固化（管理员凭据、JWT 密钥、支付与 SMTP 凭据）
 - 单二进制构建流水线：`cd web && npm run build` → `go build`
 
-### 4.5 应用埋点解析/落库（接口与 image-viewer 日志组件已完成）
+### 4.5 应用埋点解析/落库（接口 + image-viewer 组件已完成，首个接入方已真实上报）
 
 - 设计稿：`docs/tracking-design.md`
-- 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、image-viewer 日志打印组件
+- 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、image-viewer 日志打印组件、
+  首个客户端（看图王）会话统计真实上报（见 2.16）
 - 未完成：canonical event 落库、`tracking_events` 表、Web/Wails SDK、外部平台导出、真实解析/看板
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~

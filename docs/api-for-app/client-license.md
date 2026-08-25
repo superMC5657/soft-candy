@@ -1,7 +1,8 @@
 # 客户端授权接口文档（激活 / 验证 / 注销激活）
 
-> 面向各 wails 桌面应用的接入文档：只描述客户端需要调用的接口与行为。
+> 面向各桌面应用（框架不限，如 Tauri / wails）的接入文档：只描述客户端需要调用的接口与行为。
 > 服务端实现细节（数据库、密钥管理）不在本文档范围。
+> 参考实现见第 7 节（看图王 image-viewer，已完成实测）。
 
 ## 0. 通用约定
 
@@ -247,3 +248,25 @@ Content-Type: application/json
 2. **`deviceId` 要稳定**：同一次安装内不要变化，否则验证会 `LICENSE_MISMATCH`。
 3. **及时覆盖新令牌**：`/verify` 返回的新 `license` 必须保存，避免令牌过期。
 4. **激活码不转赠**：激活码与购买邮箱绑定，无法转给他人使用。
+
+## 7. 参考实现：看图王 image-viewer（Tauri 2，已实测）
+
+第一个按本文档完成接入的桌面客户端，仓库 `Z:\rust_workplace\image-viewer`（Tauri 2 + Rust）。
+接入方式对 wails / 其他框架同样适用，可作样板：
+
+- **服务端配置**（管理后台）：产品 `image-viewer`、等级 `pro`（专业版）。等级 Ed25519 公钥存在数据库
+  （SPKI DER PEM）；客户端内置**同一密钥**的 raw 32 字节 base64——两种编码同密钥，客户端自动解包。
+- **客户端配置**（`src-tauri/tauri.conf.json → plugins.store`，编译期固化随二进制分发）：
+  `apiBase` / `product` / `licenseLevel` / `licensePublicKeys`（等级名 → 公钥，raw/DER base64 或 PEM）/
+  `licenseFileName` / `activatePath` / `verifyPath` / `deactivatePath` / `analyticsPath`。
+  字段缺失即视为未配置：`apiBase` 空则不联网验证，等级公钥缺失则验签必失败。
+- **授权模块**（`src-tauri/src/license.rs`，约 1000 行含测试）：
+  - 本地许可证 `license.json`（`code + license(JWT) + email`），启动加载并**离线验签**（Ed25519 +
+    `exp` + `deviceId` + 产品/等级/功能位），验签失败 = 免费版；
+  - 旧版只有 `token` 的许可证文件自动从 JWT claims 补全 `code` 与 `email`（兼容升级）；
+  - 激活 / 续验 / 注销 HTTP 客户端统一 **10s 超时**，避免对话框永久卡死；
+  - 启动时异步在线续验，网络失败不影响已付费用户（离线宽限期策略见第 3 节）；
+  - 「免费版门控」由授权状态控制（看图王：跨文件夹浏览 + 预取缓存为 pro 功能），
+    **debug 构建恒为已解锁**，开发调试不被门控干扰，release 才真正生效。
+- **实测状态**：激活 / 续验 / 注销 / 退款拉黑链路已在 soft-candy 本地后端跑通
+  （开发库有 image-viewer 激活记录与 paid/refunded 订单），见 `docs/project-status.md` 2.16。

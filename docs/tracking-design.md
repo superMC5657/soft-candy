@@ -1,8 +1,9 @@
 # 埋点上报设计（tracking-design）
 
-> 状态：已实现基础版
-> 更新日期：2026-08-15
-> 适用范围：soft-candy 后端接收各桌面应用埋点，当前以 image-viewer 为第一个接入方。
+> 状态：已实现基础版（首个接入方已真实上报）
+> 更新日期：2026-08-25
+> 适用范围：soft-candy 后端接收各桌面应用埋点，当前以 image-viewer（看图王）为第一个接入方——
+> 客户端已按本文档协议实现并正常退出时真实上报（接入记录见 `docs/project-status.md` 2.16）。
 
 ## 1. 设计目标
 
@@ -156,6 +157,9 @@ server.Analytics.Register("my-app", &MyAppComponent{})
 - 按应用分发到组件。
 - image-viewer 解析并打印日志。
 - 默认 Logger 兜底。
+- **image-viewer 客户端已真实接入**（`src-tauri/src/analytics.rs`，Tauri 2）：正常退出时
+  `ExitRequested` 阻塞上报、3s 超时、只上报聚合统计不上报路径（隐私单测兜底），
+  负载与 `internal/analytics` 的 `ImageViewerPayload` 字段一致。
 
 后续演进：
 

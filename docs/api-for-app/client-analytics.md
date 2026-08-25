@@ -1,7 +1,8 @@
 # 客户端埋点上报接口文档
 
-> 面向各 wails 桌面应用的接入文档。通用约定（Base URL / 错误结构）见本目录 [README.md](README.md)。
+> 面向各桌面应用（框架不限，如 Tauri / wails）的接入文档。通用约定（Base URL / 错误结构）见本目录 [README.md](README.md)。
 > 服务端解析组件与落库规划见 `docs/tracking-design.md`（当前基础版只解析并打印日志，不落库）。
+> ✅ 首个接入方 image-viewer（看图王）已按本文档真实上报（正常退出时上报会话统计），见 `docs/project-status.md` 2.16。
 
 ## 1. 上报埋点
 
@@ -14,14 +15,14 @@ POST {base}/api/v1/apps/{slug}/analytics
 Content-Type: application/json
 ```
 
-请求体为任意 JSON 对象（非数组），单次不超过 **1MB**。当前已接入的 image-viewer
-会话统计负载：
+请求体为任意 JSON 对象（非数组），单次不超过 **1MB**。当前已接入并真实上报的 image-viewer
+会话统计负载（客户端版本 0.5.0）：
 
 ```json
 {
   "deviceId": "b8bb5843-a257-4519-8860-2e4dfe0801fe",
   "licenseStatus": "pro",
-  "version": "0.3.3",
+  "version": "0.5.0",
   "os": "Windows 11 Pro (build 26100)",
   "arch": "x86_64",
   "sessionStart": 1750000000,
