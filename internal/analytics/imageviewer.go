@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
+	"time"
 )
 
 // ImageViewerPayload 对应 image-viewer 当前会话统计埋点。
@@ -25,9 +27,12 @@ type ImageViewerPayload struct {
 	CacheLevel    int              `json:"cacheLevel"`
 }
 
-// ImageViewer 是按 image-viewer 埋点格式解析并打印日志的小组件。
+// ImageViewer 是按 image-viewer 埋点格式解析、打印日志并（可选）落库的小组件。
+// Sink 非 nil 时，解析成功后会产出 canonical Event 交给 Sink 持久化；
+// 落库失败只记日志不报错——埋点是尽力而为，存储故障不应阻塞客户端上报。
 type ImageViewer struct {
-	Out io.Writer
+	Out  io.Writer
+	Sink EventSink
 }
 
 func NewImageViewer() *ImageViewer {
@@ -38,7 +43,7 @@ func (c *ImageViewer) Name() string {
 	return "image-viewer"
 }
 
-func (c *ImageViewer) Handle(_ context.Context, req Request) error {
+func (c *ImageViewer) Handle(ctx context.Context, req Request) error {
 	var p ImageViewerPayload
 	if err := json.Unmarshal(req.Payload, &p); err != nil {
 		return fmt.Errorf("解析 image-viewer 埋点失败: %w", err)
@@ -57,5 +62,23 @@ func (c *ImageViewer) Handle(_ context.Context, req Request) error {
 		p.SessionStart, p.SessionEnd, duration, p.ImagesViewed, p.UniqueImages,
 		p.FoldersViewed, p.CacheLevel, p.Formats,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if c.Sink != nil {
+		if err := c.Sink(ctx, Event{
+			AppID:         req.AppID,
+			EventType:     "session",
+			DeviceID:      p.DeviceID,
+			LicenseStatus: p.LicenseStatus,
+			Version:       p.Version,
+			OS:            p.OS,
+			Arch:          p.Arch,
+			EventAt:       time.Unix(p.SessionStart, 0),
+			Payload:       req.Payload,
+		}); err != nil {
+			log.Printf("[analytics][image-viewer] app=%s 落库失败（忽略，不影响上报）: %v", req.AppSlug, err)
+		}
+	}
+	return nil
 }

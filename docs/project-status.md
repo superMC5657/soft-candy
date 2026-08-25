@@ -11,7 +11,7 @@
 | `README.md` | 仓库总览：定位、功能、技术栈、快速开始、配置、测试、构建、文档索引（2026-08-23 补写） |
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
-| `docs/tracking-design.md` | 应用埋点上报与解析设计（已实现最小接收版本；完整解析/落库未实现） |
+| `docs/tracking-design.md` | 应用埋点上报与解析设计（接收 + canonical 落库 + 管理端看板已实现；鉴权/重试/导出未做） |
 | `docs/api-for-app/` | **应用接入文档目录**（给需要上架到软糖铺的桌面应用，框架不限）：`README.md` 接入总览与上架准备、`client-license.md` 授权激活/续验/注销、`client-update.md` 检查更新、`client-analytics.md` 埋点上报 |
 | `docs/api.md` | API 契约（订单、支付、产品、管理后台；客户端接口为索引，细节在 `docs/api-for-app/`） |
 | ~~`docs/授权后端-Go多应用多Key方案.md`~~ | 方案文档已在 Ed25519 后端实现完成时删除（161d8ee），实现以代码与 `docs/api-for-app/client-license.md` 为准 |
@@ -32,7 +32,7 @@
 | 邮件送达 CDK | ✅ 代码完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；待真实授权码实测（`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
-| 应用埋点接收接口（预留） | ✅ 基础版完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；解析/落库未做 |
+| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）；埋点鉴权/频率限制未做 |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -287,6 +287,25 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 - Store 双实现（Postgres + Memory）语义一致；前端产品上架页与订单页分别新增删除按钮（confirm 确认）
 - 测试 `TestAdminDeleteApp` / `TestAdminDeleteOrder` 覆盖成功、拒绝、404、列表更新
 
+### 2.18 ✅ 应用埋点落库 + 管理端数据看板（2026-08-25）
+
+需求与验收记录见 `.scratch/analytics-dashboard/spec.md`，设计演进见 `docs/tracking-design.md` 6.1：
+
+- **canonical event 落库**：`sql/schema.sql` 新增 `tracking_events` 表（`app_id` 外键级联 +
+  通用字段 + `payload JSONB` 保留应用原始负载）；Store 接口新增 `RecordTrackingEvent` /
+  `TrackingSummary`，Postgres + Memory 双实现语义一致
+- **接收链路升级**：`internal/analytics` 新增 canonical `Event` + `EventSink`；`receiveAnalytics`
+  handler 校验产品后注入 `AppID`；image-viewer 组件解析后打印日志 → 产出 canonical Event → Sink 落库；
+  **落库尽力而为**——解析失败 502，落库失败只记日志不阻塞客户端上报
+- **管理后台看板**：`GET /api/v1/admin/analytics/summary?app=&days=`（app 缺省全量、days 1..365 默认 14）；
+  前端新增 `/admin/analytics`「数据看板」页——概览卡片（会话/活跃设备/Pro/Free）+ 每日趋势
+  纯 CSS 柱状图（零依赖、零值日期补齐）+ 按授权状态/版本/系统分布表
+- **测试**：`TestMemoryTrackingSummary`（聚合/按 app 过滤/404/days 归一/窗口过滤）、
+  `TestPGTrackingEvents`（落库/聚合/404/删除产品级联清理埋点，Docker 上 PG 集成测试全量通过）、
+  `TestAnalyticsPostRecordsEvent` / `TestAnalyticsPostUnknownApp` / `TestAdminAnalyticsSummary`
+  （上报→sink→落库→聚合全链路、404、401、非法 days 回退）
+- **未做**：per-app token 鉴权、频率限制、失败重试队列、Web/Wails SDK、外部平台导出
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：
@@ -374,12 +393,14 @@ go build -o .dev/backend.exe .
 - 环境变量固化（管理员凭据、JWT 密钥、支付与 SMTP 凭据）
 - 单二进制构建流水线：`cd web && npm run build` → `go build`
 
-### 4.5 应用埋点解析/落库（接口 + image-viewer 组件已完成，首个接入方已真实上报）
+### 4.5 应用埋点（接口 + 落库 + 看板已完成，后续演进见 tracking-design.md 6.1）
 
 - 设计稿：`docs/tracking-design.md`
-- 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、image-viewer 日志打印组件、
-  首个客户端（看图王）会话统计真实上报（见 2.16）
-- 未完成：canonical event 落库、`tracking_events` 表、Web/Wails SDK、外部平台导出、真实解析/看板
+- 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、
+  首个客户端（看图王）会话统计真实上报（见 2.16）、canonical event 落库 `tracking_events` +
+  管理端数据看板（见 2.18）
+- 未完成：per-app token 埋点鉴权、频率限制、失败重试队列、Web/Wails SDK、外部平台导出、
+  更丰富看板维度（留存 / 功能使用分布）
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~
 

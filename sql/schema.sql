@@ -106,3 +106,22 @@ CREATE TABLE IF NOT EXISTS app_versions (
 );
 
 ALTER TABLE app_versions ADD COLUMN IF NOT EXISTS source_type TEXT NOT NULL DEFAULT 'oss_cdn';
+
+-- 应用埋点（canonical event 落库，设计见 docs/tracking-design.md）。
+-- payload 保留应用原始负载 JSON，通用字段供看板聚合，后续应用可继续扩展。
+CREATE TABLE IF NOT EXISTS tracking_events (
+    id             BIGSERIAL PRIMARY KEY,
+    app_id         BIGINT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    event_type     TEXT NOT NULL DEFAULT 'session',
+    device_id      TEXT NOT NULL DEFAULT '',
+    license_status TEXT NOT NULL DEFAULT '', -- pro | free
+    version        TEXT NOT NULL DEFAULT '',
+    os             TEXT NOT NULL DEFAULT '',
+    arch           TEXT NOT NULL DEFAULT '',
+    event_at       TIMESTAMPTZ NOT NULL DEFAULT now(), -- 事件发生时间（客户端上报）
+    received_at    TIMESTAMPTZ NOT NULL DEFAULT now(), -- 服务端接收时间
+    payload        JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracking_events_app_received ON tracking_events(app_id, received_at);
+CREATE INDEX IF NOT EXISTS idx_tracking_events_device ON tracking_events(device_id);

@@ -51,6 +51,9 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			authed.POST("/license-keypairs/validate", s.adminValidateKeyPair)
 			authed.GET("/apps/:slug/activations", s.adminListActivations)
 			authed.POST("/apps/:slug/activations/:id/unbind", s.adminUnbindActivation)
+
+			// 埋点看板（设计见 docs/tracking-design.md）
+			authed.GET("/analytics/summary", s.adminAnalyticsSummary)
 		}
 	}
 }
@@ -486,4 +489,24 @@ func (s *Server) getLatestVersion(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, v)
+}
+
+// adminAnalyticsSummary 返回埋点看板聚合数据（设计见 docs/tracking-design.md）。
+// GET /api/v1/admin/analytics/summary?app=<slug>&days=<1..365>，app 缺省统计全部应用，days 缺省 14。
+func (s *Server) adminAnalyticsSummary(c *gin.Context) {
+	app := c.Query("app")
+	days := 14
+	if d, err := strconv.Atoi(c.DefaultQuery("days", "14")); err == nil && d > 0 && d <= 365 {
+		days = d
+	}
+	summary, err := s.Store.TrackingSummary(c.Request.Context(), app, days)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, summary)
 }

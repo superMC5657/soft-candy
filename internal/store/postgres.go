@@ -789,3 +789,111 @@ func (s *PostgresStore) DeleteVersion(ctx context.Context, slug, platform, chann
 	}
 	return nil
 }
+
+// RecordTrackingEvent 落库一条 canonical 埋点事件。
+// payload 以 JSONB 保留应用原始负载；event_at / received_at 分别取自客户端上报与服务端接收。
+func (s *PostgresStore) RecordTrackingEvent(ctx context.Context, e *TrackingEvent) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO tracking_events (app_id, event_type, device_id, license_status, version, os, arch, event_at, received_at, payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		e.AppID, e.EventType, e.DeviceID, e.LicenseStatus, e.Version, e.OS, e.Arch,
+		e.EventAt, e.ReceivedAt, e.Payload)
+	return err
+}
+
+// TrackingSummary 聚合埋点看板数据。appSlug 为空统计全部应用；days 为自然日窗口（>=1）。
+// 时区用服务器本地时区切分自然日，与开发环境一致；生产如需 UTC 可在配置中统一。
+func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, days int) (*TrackingSummary, error) {
+	if days < 1 {
+		days = 1
+	}
+	// 按应用过滤时先校验存在（与 Memory 实现一致返回 ErrNotFound）
+	if appSlug != "" {
+		if _, err := s.GetAppBySlug(ctx, appSlug); err != nil {
+			return nil, err
+		}
+	}
+	appFilter := `TRUE`
+	args := []any{days}
+	if appSlug != "" {
+		appFilter = `a.slug = $2`
+		args = append(args, appSlug)
+	}
+	since := fmt.Sprintf(`received_at >= now() - make_interval(days => $1)`)
+	where := fmt.Sprintf(`FROM tracking_events te JOIN apps a ON a.id = te.app_id WHERE %s AND %s`, appFilter, since)
+
+	var sum TrackingSummary
+	sum.AppSlug = appSlug
+	sum.Days = days
+
+	// 顶部概览
+	row := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*),
+		       COUNT(DISTINCT te.device_id),
+		       COUNT(*) FILTER (WHERE te.license_status = 'pro'),
+		       COUNT(*) FILTER (WHERE te.license_status = 'free')
+		`+where, args...)
+	if err := row.Scan(&sum.Totals.Sessions, &sum.Totals.ActiveDevices,
+		&sum.Totals.PaidSessions, &sum.Totals.FreeSessions); err != nil {
+		return nil, err
+	}
+
+	// 每日会话趋势（补齐窗口内零值日期）
+	dailyRows, err := s.pool.Query(ctx, `
+		SELECT to_char(DATE_TRUNC('day', te.received_at), 'YYYY-MM-DD') AS day, COUNT(*)
+		`+where+`
+		GROUP BY 1 ORDER BY 1`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer dailyRows.Close()
+	byDay := map[string]int64{}
+	for dailyRows.Next() {
+		var d string
+		var n int64
+		if err := dailyRows.Scan(&d, &n); err != nil {
+			return nil, err
+		}
+		byDay[d] = n
+	}
+	if err := dailyRows.Err(); err != nil {
+		return nil, err
+	}
+	// 从窗口起点到今日补齐零值（本地时区自然日），保证趋势图连续
+	start := time.Now().AddDate(0, 0, -(days - 1))
+	for i := 0; i < days; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		sum.Daily = append(sum.Daily, DailyCount{Date: day, Sessions: byDay[day]})
+	}
+
+	// 分组计数
+	group := func(column string) ([]CountBy, error) {
+		rows, err := s.pool.Query(ctx, `
+			SELECT COALESCE(NULLIF(te.`+column+`, ''), '(unknown)') AS k, COUNT(*)
+			`+where+`
+			GROUP BY 1 ORDER BY 2 DESC`, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := []CountBy{}
+		for rows.Next() {
+			var c CountBy
+			if err := rows.Scan(&c.Key, &c.Count); err != nil {
+				return nil, err
+			}
+			out = append(out, c)
+		}
+		return out, rows.Err()
+	}
+	if sum.ByLicense, err = group("license_status"); err != nil {
+		return nil, err
+	}
+	if sum.ByVersion, err = group("version"); err != nil {
+		return nil, err
+	}
+	if sum.ByOS, err = group("os"); err != nil {
+		return nil, err
+	}
+	return &sum, nil
+}

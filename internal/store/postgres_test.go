@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -518,5 +519,87 @@ func TestPGLicenseLevelCRUD(t *testing.T) {
 	}
 	if err := s.DeleteLicenseLevel(ctx, got.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("重复删除应返回 ErrNotFound，得到 %v", err)
+	}
+}
+
+// TestPGTrackingEvents 覆盖 canonical 埋点落库与看板聚合（tracking_events 表）。
+func TestPGTrackingEvents(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	app, err := s.GetAppBySlug(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("GetAppBySlug: %v", err)
+	}
+	// 自建一个专用产品，避免依赖其它测试可能删除的 seed 产品（jianqiexia）
+	other := &App{Slug: "pg-analytics", Name: "PG 埋点测试", Category: "测试", Price: 1}
+	if err := s.CreateApp(ctx, other); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+
+	now := time.Now()
+	evs := []TrackingEvent{
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-2 * time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":3}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":5}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free", Version: "0.4.1", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{"imagesViewed":1}`)},
+		{AppID: other.ID, EventType: "session", DeviceID: "dev-c", LicenseStatus: "free", Version: "0.2.0", OS: "macOS", Arch: "arm64", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
+	}
+	for i := range evs {
+		if err := s.RecordTrackingEvent(ctx, &evs[i]); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+
+	// 全部应用聚合
+	sum, err := s.TrackingSummary(ctx, "", 14)
+	if err != nil {
+		t.Fatalf("TrackingSummary(all): %v", err)
+	}
+	if sum.Totals.Sessions != 4 {
+		t.Errorf("Sessions = %d, want 4", sum.Totals.Sessions)
+	}
+	if sum.Totals.ActiveDevices != 3 {
+		t.Errorf("ActiveDevices = %d, want 3", sum.Totals.ActiveDevices)
+	}
+	if sum.Totals.PaidSessions != 2 || sum.Totals.FreeSessions != 2 {
+		t.Errorf("Paid/Free = %d/%d, want 2/2", sum.Totals.PaidSessions, sum.Totals.FreeSessions)
+	}
+	if len(sum.Daily) != 14 {
+		t.Errorf("Daily 长度 = %d, want 14（零值日期应补齐）", len(sum.Daily))
+	}
+	if sum.Daily[len(sum.Daily)-1].Sessions != 4 {
+		t.Errorf("今日会话数 = %d, want 4", sum.Daily[len(sum.Daily)-1].Sessions)
+	}
+	if len(sum.ByVersion) != 3 {
+		t.Errorf("ByVersion 长度 = %d, want 3", len(sum.ByVersion))
+	}
+	if len(sum.ByOS) != 2 {
+		t.Errorf("ByOS 长度 = %d, want 2", len(sum.ByOS))
+	}
+
+	// 按应用过滤：sujiya 3 条
+	only, err := s.TrackingSummary(ctx, "sujiya", 14)
+	if err != nil {
+		t.Fatalf("TrackingSummary(sujiya): %v", err)
+	}
+	if only.Totals.Sessions != 3 || only.Totals.ActiveDevices != 2 {
+		t.Errorf("sujiya Sessions/Devices = %d/%d, want 3/2", only.Totals.Sessions, only.Totals.ActiveDevices)
+	}
+
+	// 不存在的应用返回 ErrNotFound
+	if _, err := s.TrackingSummary(ctx, "no-such-app", 14); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在应用 err = %v, want ErrNotFound", err)
+	}
+
+	// 删除产品级联清理埋点
+	if err := s.DeleteApp(ctx, "pg-analytics"); err != nil {
+		t.Fatalf("DeleteApp(pg-analytics): %v", err)
+	}
+	after, err := s.TrackingSummary(ctx, "", 14)
+	if err != nil {
+		t.Fatalf("TrackingSummary(after delete): %v", err)
+	}
+	if after.Totals.Sessions != 3 {
+		t.Errorf("删除产品后 Sessions = %d, want 3（埋点应随产品级联清理）", after.Totals.Sessions)
 	}
 }

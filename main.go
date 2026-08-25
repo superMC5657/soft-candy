@@ -54,7 +54,24 @@ func main() {
 	}
 
 	server := api.NewServer(cfg, st, payProvider, mailSender)
-	server.Analytics.Register("image-viewer", analytics.NewImageViewer())
+	// image-viewer 埋点：解析后打印日志并落库（canonical Event → tracking_events）。
+	// 落库失败由组件内部忽略（尽力而为），不阻塞客户端上报。
+	iv := analytics.NewImageViewer()
+	iv.Sink = func(ctx context.Context, e analytics.Event) error {
+		return st.RecordTrackingEvent(ctx, &store.TrackingEvent{
+			AppID:         e.AppID,
+			EventType:     e.EventType,
+			DeviceID:      e.DeviceID,
+			LicenseStatus: e.LicenseStatus,
+			Version:       e.Version,
+			OS:            e.OS,
+			Arch:          e.Arch,
+			EventAt:       e.EventAt,
+			ReceivedAt:    time.Now(),
+			Payload:       e.Payload,
+		})
+	}
+	server.Analytics.Register("image-viewer", iv)
 	server.Auth = initAuthenticator(cfg)
 
 	r := gin.Default()

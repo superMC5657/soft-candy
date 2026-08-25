@@ -15,6 +15,7 @@ const MaxBodyBytes = 1 << 20
 // Request 是传给埋点组件的数据。
 type Request struct {
 	AppSlug string
+	AppID   int64 // 应用 ID，handler 校验产品存在后注入，供落库关联
 	Payload []byte
 }
 

@@ -1,9 +1,10 @@
 # 埋点上报设计（tracking-design）
 
-> 状态：已实现基础版（首个接入方已真实上报）
+> 状态：基础版 + 落库/看板已实现
 > 更新日期：2026-08-25
 > 适用范围：soft-candy 后端接收各桌面应用埋点，当前以 image-viewer（看图王）为第一个接入方——
-> 客户端已按本文档协议实现并正常退出时真实上报（接入记录见 `docs/project-status.md` 2.16）。
+> 客户端已按本文档协议实现并正常退出时真实上报（接入记录见 `docs/project-status.md` 2.16）；
+> canonical event 已落库 `tracking_events`，管理后台提供数据看板（见 `.scratch/analytics-dashboard/spec.md`）。
 
 ## 1. 设计目标
 
@@ -161,13 +162,42 @@ server.Analytics.Register("my-app", &MyAppComponent{})
   `ExitRequested` 阻塞上报、3s 超时、只上报聚合统计不上报路径（隐私单测兜底），
   负载与 `internal/analytics` 的 `ImageViewerPayload` 字段一致。
 
-后续演进：
+后续演进（部分已落地，见 6.1）：
 
-- 把不同应用的事件统一映射为 canonical event。
-- 增加 `tracking_events` 表或按应用独立落库。
-- 增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook。
-- 增加本地队列和失败重试，避免退出上报或瞬时网络问题丢数据。
-- 增加 per-app token、频率限制和服务端字段校验。
+- ✅ 把不同应用的事件统一映射为 canonical event（`internal/analytics.Event` + `EventSink`）
+- ✅ 增加 `tracking_events` 表落库（通用字段 + payload JSONB 保留原始负载）
+- ✅ 管理端数据看板（`GET /api/v1/admin/analytics/summary` + `/admin/analytics` 页面，
+  `.scratch/analytics-dashboard/spec.md`）
+- 增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook
+- 增加本地队列和失败重试，避免退出上报或瞬时网络问题丢数据
+- 增加 per-app token、频率限制和服务端字段校验
+
+## 6.1 落库与看板（2026-08-25 已实现）
+
+canonical event 落库链路：
+
+```text
+POST /api/v1/apps/{slug}/analytics
+        │
+        ▼
+API Handler：校验 app（注入 AppID）/ JSON 校验 / 1MB 限制
+        │
+        ▼
+analytics.Registry（按 appSlug 分发）
+        │
+        ▼
+image-viewer Component：解析 → 打印日志 → 产出 canonical Event
+        │
+        ▼
+EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
+```
+
+- `tracking_events` 表：`app_id`（外键级联）/ `event_type` / `device_id` / `license_status` /
+  `version` / `os` / `arch` / `event_at` / `received_at` / `payload`（JSONB 原始负载）
+- **落库尽力而为**：解析失败返回 502；落库失败只记日志不阻塞客户端（存储故障不应拖累上报）
+- **管理端看板**：`GET /api/v1/admin/analytics/summary?app=&days=`，返回
+  概览数字（会话/活跃设备/Pro/Free）、每日趋势（本地自然日、零值补齐）、按授权状态/版本/系统分组；
+  前端 `/admin/analytics` 页面展示概览卡片 + 纯 CSS 柱状图 + 分布表
 
 ## 7. 当前边界
 
@@ -175,4 +205,5 @@ server.Analytics.Register("my-app", &MyAppComponent{})
 - 请求体不是 JSON 对象或读取失败时返回 `400 INVALID_ANALYTICS`。
 - 单次埋点超过 1MB 时返回 `413 PAYLOAD_TOO_LARGE`。
 - 组件处理失败时返回 `502 ANALYTICS_PROCESSING_FAILED`。
-- 尚未落库、尚未重试、尚未做埋点鉴权。
+- 已落库 `tracking_events`（canonical event，落库失败忽略不阻塞上报）；尚未做失败重试与本地队列。
+- 尚未做埋点鉴权（per-app token）与频率限制。

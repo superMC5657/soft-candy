@@ -92,10 +92,11 @@ func (s *Server) getApp(c *gin.Context) {
 }
 
 // receiveAnalytics 接收应用会话/行为埋点，并按 appSlug 交给对应的解析组件处理。
-// 当前 image-viewer 组件只打印日志；后续应用可注册独立 Component。
+// 校验产品存在后注入 AppID，组件解析出 canonical Event 后由 Sink 落库（见 tracking-design.md）。
 func (s *Server) receiveAnalytics(c *gin.Context) {
 	appSlug := c.Param("slug")
-	if _, err := s.Store.GetAppBySlug(c.Request.Context(), appSlug); err != nil {
+	app, err := s.Store.GetAppBySlug(c.Request.Context(), appSlug)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在或已下架")
 			return
@@ -124,6 +125,7 @@ func (s *Server) receiveAnalytics(c *gin.Context) {
 	}
 	if err := s.Analytics.Handle(c.Request.Context(), analytics.Request{
 		AppSlug: appSlug,
+		AppID:   app.ID,
 		Payload: body,
 	}); err != nil {
 		log.Printf("[analytics] app=%s 处理失败: %v", appSlug, err)

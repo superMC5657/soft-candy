@@ -10,18 +10,19 @@ import (
 
 // MemoryStore 仅用于本地联调（STORE_DRIVER=memory），数据不持久化。
 type MemoryStore struct {
-	mu            sync.Mutex
-	apps          []App
-	appBySlug     map[string]int
-	orders        map[string]*Order
-	orderByID     map[int64]*Order
-	orderSeq      []*Order // 按创建顺序，用于管理端倒序列表
-	cdkByOrder    map[int64]*memoryCDK
-	cdkByCode     map[string]*memoryCDK
-	licenseLevels []LicenseLevel
-	activations   []Activation
-	versions      []Version
-	nextID        int64
+	mu             sync.Mutex
+	apps           []App
+	appBySlug      map[string]int
+	orders         map[string]*Order
+	orderByID      map[int64]*Order
+	orderSeq       []*Order // 按创建顺序，用于管理端倒序列表
+	cdkByOrder     map[int64]*memoryCDK
+	cdkByCode      map[string]*memoryCDK
+	licenseLevels  []LicenseLevel
+	activations    []Activation
+	versions       []Version
+	trackingEvents []TrackingEvent
+	nextID         int64
 }
 
 type memoryCDK struct {
@@ -44,6 +45,8 @@ func NewMemoryStore() *MemoryStore {
 		cdkByCode:  map[string]*memoryCDK{},
 	}
 	for _, app := range SeedApps {
+		s.nextID++
+		app.ID = s.nextID
 		s.apps = append(s.apps, app)
 		s.appBySlug[app.Slug] = len(s.apps) - 1
 	}
@@ -671,4 +674,108 @@ func cloneApp(a App) App {
 	copy(features, a.Features)
 	a.Features = features
 	return a
+}
+
+// RecordTrackingEvent 追加一条 canonical 埋点事件（Memory 联调实现，重启即丢）。
+func (s *MemoryStore) RecordTrackingEvent(_ context.Context, e *TrackingEvent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.trackingEvents = append(s.trackingEvents, *e)
+	return nil
+}
+
+// TrackingSummary 聚合埋点看板数据，语义与 Postgres 实现一致：
+// 窗口为滚动 now()-days 天，每日趋势按本地自然日分组并补齐零值。
+func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days int) (*TrackingSummary, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if days < 1 {
+		days = 1
+	}
+	appID := int64(0)
+	if appSlug != "" {
+		idx, ok := s.appBySlug[appSlug]
+		if !ok {
+			return nil, ErrNotFound
+		}
+		appID = s.apps[idx].ID
+	}
+	since := time.Now().AddDate(0, 0, -days)
+
+	var sum TrackingSummary
+	sum.AppSlug = appSlug
+	sum.Days = days
+	byDay := map[string]int64{}
+	for _, e := range s.trackingEvents {
+		if appID != 0 && e.AppID != appID {
+			continue
+		}
+		if e.ReceivedAt.Before(since) {
+			continue
+		}
+		sum.Totals.Sessions++
+		switch e.LicenseStatus {
+		case "pro":
+			sum.Totals.PaidSessions++
+		case "free":
+			sum.Totals.FreeSessions++
+		}
+		day := e.ReceivedAt.Format("2006-01-02")
+		byDay[day]++
+	}
+	// 活跃设备：窗口内去重（与 Postgres COUNT(DISTINCT device_id) 一致）
+	seen := map[string]struct{}{}
+	for _, e := range s.trackingEvents {
+		if appID != 0 && e.AppID != appID {
+			continue
+		}
+		if e.ReceivedAt.Before(since) {
+			continue
+		}
+		if e.DeviceID == "" {
+			continue
+		}
+		if _, ok := seen[e.DeviceID]; !ok {
+			seen[e.DeviceID] = struct{}{}
+			sum.Totals.ActiveDevices++
+		}
+	}
+	// 每日趋势补齐零值
+	start := time.Now().AddDate(0, 0, -(days - 1))
+	for i := 0; i < days; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		sum.Daily = append(sum.Daily, DailyCount{Date: day, Sessions: byDay[day]})
+	}
+	// 分组计数
+	countBy := func(key func(TrackingEvent) string) []CountBy {
+		counts := map[string]int64{}
+		for _, e := range s.trackingEvents {
+			if appID != 0 && e.AppID != appID {
+				continue
+			}
+			if e.ReceivedAt.Before(since) {
+				continue
+			}
+			k := key(e)
+			if k == "" {
+				k = "(unknown)"
+			}
+			counts[k]++
+		}
+		out := make([]CountBy, 0, len(counts))
+		for k, n := range counts {
+			out = append(out, CountBy{Key: k, Count: n})
+		}
+		// 按计数降序（与 Postgres ORDER BY 2 DESC 一致）
+		for i := 1; i < len(out); i++ {
+			for j := i; j > 0 && out[j].Count > out[j-1].Count; j-- {
+				out[j], out[j-1] = out[j-1], out[j]
+			}
+		}
+		return out
+	}
+	sum.ByLicense = countBy(func(e TrackingEvent) string { return e.LicenseStatus })
+	sum.ByVersion = countBy(func(e TrackingEvent) string { return e.Version })
+	sum.ByOS = countBy(func(e TrackingEvent) string { return e.OS })
+	return &sum, nil
 }

@@ -1,0 +1,333 @@
+<script setup>
+import { onMounted, ref, watch } from 'vue'
+import { getAnalyticsSummary, listApps } from '../../api/admin'
+
+const apps = ref([])
+const slug = ref('') // 空 = 全部应用
+const days = ref(14)
+const summary = ref(null)
+const error = ref('')
+const loading = ref(false)
+
+async function loadApps() {
+  try {
+    apps.value = await listApps()
+  } catch (e) {
+    error.value = e.message ?? '加载产品失败'
+  }
+}
+
+async function loadSummary() {
+  loading.value = true
+  error.value = ''
+  try {
+    summary.value = await getAnalyticsSummary(slug.value, days.value)
+  } catch (e) {
+    error.value = e.message ?? '加载数据失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+watch([slug, days], loadSummary)
+onMounted(() => loadApps().then(loadSummary))
+
+// 每日趋势柱状图：按最大会话数归一化高度，全 0 时给出占位高度
+function barHeight(sessions) {
+  const max = Math.max(...summary.value.daily.map((d) => d.sessions), 0)
+  if (max <= 0) return 4
+  return Math.max(4, Math.round((sessions / max) * 100))
+}
+
+function fmtCount(n) {
+  return (n ?? 0).toLocaleString('zh-CN')
+}
+</script>
+
+<template>
+  <section class="page">
+    <header class="page-head">
+      <h1>数据看板</h1>
+      <p class="page-sub">客户端正常退出时上报的会话统计（尽力而为，仅统计已接收数据）</p>
+    </header>
+
+    <p v-if="error" class="notice err" role="alert">{{ error }}</p>
+
+    <div class="filters">
+      <label>
+        <span>产品</span>
+        <select v-model="slug">
+          <option value="">全部应用</option>
+          <option v-for="app in apps" :key="app.slug" :value="app.slug">{{ app.name }}（{{ app.slug }}）</option>
+        </select>
+      </label>
+      <label>
+        <span>时间范围</span>
+        <select v-model.number="days">
+          <option :value="7">近 7 天</option>
+          <option :value="14">近 14 天</option>
+          <option :value="30">近 30 天</option>
+        </select>
+      </label>
+      <p v-if="loading" class="filter-hint">加载中…</p>
+    </div>
+
+    <template v-if="summary">
+      <div class="cards">
+        <div class="stat-card">
+          <span class="stat-label">会话总数</span>
+          <span class="stat-value">{{ fmtCount(summary.totals.sessions) }}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">活跃设备</span>
+          <span class="stat-value">{{ fmtCount(summary.totals.activeDevices) }}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Pro 会话</span>
+          <span class="stat-value">{{ fmtCount(summary.totals.paidSessions) }}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Free 会话</span>
+          <span class="stat-value">{{ fmtCount(summary.totals.freeSessions) }}</span>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <h2>每日会话趋势（近 {{ summary.days }} 天）</h2>
+        <div class="bars">
+          <div v-for="d in summary.daily" :key="d.date" class="bar-col" :title="`${d.date}：${d.sessions} 次会话`">
+            <span class="bar" :style="{ height: barHeight(d.sessions) + '%' }"></span>
+            <span class="bar-label">{{ d.date.slice(5) }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tables">
+        <div class="table-card">
+          <h2>按授权状态</h2>
+          <table>
+            <thead>
+              <tr><th>状态</th><th class="num">会话数</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in summary.byLicense" :key="row.key">
+                <td>{{ row.key === 'pro' ? 'Pro（已付费）' : row.key === 'free' ? 'Free（免费版）' : row.key }}</td>
+                <td class="num">{{ fmtCount(row.count) }}</td>
+              </tr>
+              <tr v-if="summary.byLicense.length === 0"><td colspan="2" class="empty">暂无数据</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-card">
+          <h2>按版本</h2>
+          <table>
+            <thead>
+              <tr><th>版本</th><th class="num">会话数</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in summary.byVersion" :key="row.key">
+                <td>{{ row.key }}</td>
+                <td class="num">{{ fmtCount(row.count) }}</td>
+              </tr>
+              <tr v-if="summary.byVersion.length === 0"><td colspan="2" class="empty">暂无数据</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-card">
+          <h2>按系统</h2>
+          <table>
+            <thead>
+              <tr><th>系统</th><th class="num">会话数</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in summary.byOS" :key="row.key">
+                <td>{{ row.key }}</td>
+                <td class="num">{{ fmtCount(row.count) }}</td>
+              </tr>
+              <tr v-if="summary.byOS.length === 0"><td colspan="2" class="empty">暂无数据</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.page-head h1 {
+  font-size: 24px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.page-sub {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.notice.err {
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  background: rgba(255, 59, 48, 0.08);
+  color: var(--danger);
+}
+
+.filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.filters select {
+  height: 40px;
+  min-width: 180px;
+  padding: 0 12px;
+  border: 1px solid #d2d2d7;
+  border-radius: var(--radius-field);
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+
+.filter-hint {
+  font-size: 13px;
+  color: var(--text-secondary);
+  padding-bottom: 10px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 16px;
+}
+
+.stat-card {
+  background: var(--bg-primary);
+  border: 1px solid #e8e8ed;
+  border-radius: var(--radius-card);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.stat-value {
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-card {
+  background: var(--bg-primary);
+  border: 1px solid #e8e8ed;
+  border-radius: var(--radius-card);
+  padding: 20px;
+}
+
+.chart-card h2,
+.table-card h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 16px;
+}
+
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 180px;
+  overflow-x: auto;
+}
+
+.bar-col {
+  flex: 1 0 24px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+.bar {
+  width: 60%;
+  max-width: 28px;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent); /* 旧浏览器回退 */
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 55%, white));
+  min-height: 4px;
+}
+
+.bar-label {
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.table-card {
+  background: var(--bg-primary);
+  border: 1px solid #e8e8ed;
+  border-radius: var(--radius-card);
+  padding: 20px;
+}
+
+.table-card table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table-card th,
+.table-card td {
+  text-align: left;
+  padding: 8px 4px;
+  border-bottom: 1px solid #f0f0f3;
+}
+
+.table-card th {
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.table-card td.num,
+.table-card th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.table-card .empty {
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 16px 0;
+}
+</style>

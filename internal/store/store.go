@@ -127,6 +127,52 @@ type OrderFilter struct {
 	Offset int
 }
 
+// TrackingEvent 是规范化后的埋点事件（canonical event，设计见 docs/tracking-design.md）。
+// 通用字段供看板聚合，Payload 保留应用原始负载 JSON 以便后续深入分析。
+type TrackingEvent struct {
+	AppID         int64
+	EventType     string    // 事件类型，当前统一为 session
+	DeviceID      string    // 设备标识
+	LicenseStatus string    // pro | free
+	Version       string    // 应用版本
+	OS            string    // 系统描述
+	Arch          string    // 架构
+	EventAt       time.Time // 事件发生时间（客户端上报）
+	ReceivedAt    time.Time // 服务端接收时间
+	Payload       []byte    // 应用原始负载（JSON 对象）
+}
+
+// TrackingTotals 是看板顶部概览的聚合数字。
+type TrackingTotals struct {
+	Sessions      int64 // 事件总数（会话数）
+	ActiveDevices int64 // 去重设备数
+	PaidSessions  int64 // licenseStatus=pro 的会话数
+	FreeSessions  int64 // licenseStatus=free 的会话数
+}
+
+// DailyCount 是每日会话数（自然日，YYYY-MM-DD）。
+type DailyCount struct {
+	Date     string
+	Sessions int64
+}
+
+// CountBy 是按维度分组的计数（license / version / os）。
+type CountBy struct {
+	Key   string
+	Count int64
+}
+
+// TrackingSummary 是管理端看板的聚合结果。
+type TrackingSummary struct {
+	AppSlug   string
+	Days      int
+	Totals    TrackingTotals
+	Daily     []DailyCount
+	ByLicense []CountBy
+	ByVersion []CountBy
+	ByOS      []CountBy
+}
+
 // Store 是持久化抽象：生产为 PostgreSQL（共识第 5 节），本地联调可用内存实现
 type Store interface {
 	ListApps(ctx context.Context) ([]App, error)
@@ -178,4 +224,10 @@ type Store interface {
 	UnbindActivation(ctx context.Context, id int64) error
 	// UnbindDevice 按激活码+设备解绑（客户端 deactivate），不存在返回 ErrNotFound
 	UnbindDevice(ctx context.Context, cdkID int64, deviceID string) error
+
+	// 埋点（设计见 docs/tracking-design.md）
+	// RecordTrackingEvent 落库一条 canonical 埋点事件。
+	RecordTrackingEvent(ctx context.Context, e *TrackingEvent) error
+	// TrackingSummary 聚合埋点看板数据；appSlug 为空统计全部应用，days 为自然日窗口。
+	TrackingSummary(ctx context.Context, appSlug string, days int) (*TrackingSummary, error)
 }

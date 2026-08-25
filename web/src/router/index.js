@@ -11,6 +11,7 @@ import AdminOrders from '../views/admin/AdminOrders.vue'
 import AdminApps from '../views/admin/AdminApps.vue'
 import AdminVersions from '../views/admin/AdminVersions.vue'
 import AdminLicenses from '../views/admin/AdminLicenses.vue'
+import AdminAnalytics from '../views/admin/AdminAnalytics.vue'
 import { getToken } from '../api/admin'
 
 const router = createRouter({
@@ -33,7 +34,8 @@ const router = createRouter({
         { path: '', name: 'admin-orders', component: AdminOrders },
         { path: 'apps', name: 'admin-apps', component: AdminApps },
         { path: 'versions', name: 'admin-versions', component: AdminVersions },
-        { path: 'licenses', name: 'admin-licenses', component: AdminLicenses }
+        { path: 'licenses', name: 'admin-licenses', component: AdminLicenses },
+        { path: 'analytics', name: 'admin-analytics', component: AdminAnalytics }
       ]
     }
   ],

@@ -1,0 +1,116 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// seedTracking 以当前时间写入 n 条埋点事件并返回。
+// 覆盖两个 seed 产品（sujiya ID=1、jianqiexia ID=2）与 pro/free 两种授权状态。
+func seedTracking(t *testing.T, s *MemoryStore, n int) []TrackingEvent {
+	t.Helper()
+	ctx := context.Background()
+	apps := []string{"sujiya", "jianqiexia"}
+	events := make([]TrackingEvent, 0, n)
+	for i := 0; i < n; i++ {
+		appSlug := apps[i%len(apps)]
+		idx, ok := s.appBySlug[appSlug]
+		if !ok {
+			t.Fatalf("seed app %s 不存在", appSlug)
+		}
+		ev := TrackingEvent{
+			AppID:         s.apps[idx].ID,
+			EventType:     "session",
+			DeviceID:      "device-" + string(rune('A'+i%4)),
+			LicenseStatus: []string{"pro", "free"}[i%2],
+			Version:       "0.5.0",
+			OS:            "Windows",
+			Arch:          "x86_64",
+			EventAt:       time.Now().Add(-time.Duration(i) * time.Minute),
+			ReceivedAt:    time.Now(),
+			Payload:       []byte(`{"ok":true}`),
+		}
+		if err := s.RecordTrackingEvent(ctx, &ev); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+		events = append(events, ev)
+	}
+	return events
+}
+
+func TestMemoryTrackingSummary(t *testing.T) {
+	s := NewMemoryStore()
+	events := seedTracking(t, s, 8)
+
+	sum, err := s.TrackingSummary(context.Background(), "", 7)
+	if err != nil {
+		t.Fatalf("TrackingSummary: %v", err)
+	}
+	if sum.Totals.Sessions != int64(len(events)) {
+		t.Errorf("Sessions = %d, want %d", sum.Totals.Sessions, len(events))
+	}
+	if sum.Totals.ActiveDevices != 4 {
+		t.Errorf("ActiveDevices = %d, want 4", sum.Totals.ActiveDevices)
+	}
+	if sum.Totals.PaidSessions != 4 || sum.Totals.FreeSessions != 4 {
+		t.Errorf("Paid/Free = %d/%d, want 4/4", sum.Totals.PaidSessions, sum.Totals.FreeSessions)
+	}
+	if len(sum.Daily) != 7 {
+		t.Errorf("Daily 长度 = %d, want 7", len(sum.Daily))
+	}
+	if sum.Daily[len(sum.Daily)-1].Sessions != 8 {
+		t.Errorf("今日会话数 = %d, want 8", sum.Daily[len(sum.Daily)-1].Sessions)
+	}
+	if len(sum.ByLicense) != 2 {
+		t.Errorf("ByLicense 长度 = %d, want 2", len(sum.ByLicense))
+	}
+
+	// 按应用过滤：sujiya（ID=1）应有 4 条，jianqiexia（ID=2）不应混入
+	only, err := s.TrackingSummary(context.Background(), "sujiya", 7)
+	if err != nil {
+		t.Fatalf("TrackingSummary(sujiya): %v", err)
+	}
+	if only.Totals.Sessions != 4 {
+		t.Errorf("sujiya Sessions = %d, want 4", only.Totals.Sessions)
+	}
+	if only.Totals.ActiveDevices != 2 {
+		t.Errorf("sujiya ActiveDevices = %d, want 2（设备 A/C 交替，去重后 2 个）", only.Totals.ActiveDevices)
+	}
+
+	// 不存在的应用返回 ErrNotFound
+	if _, err := s.TrackingSummary(context.Background(), "no-such-app", 7); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在应用 err = %v, want ErrNotFound", err)
+	}
+
+	// days<1 归一为 1
+	one, err := s.TrackingSummary(context.Background(), "", 0)
+	if err != nil {
+		t.Fatalf("TrackingSummary(days=0): %v", err)
+	}
+	if one.Days != 1 || len(one.Daily) != 1 {
+		t.Errorf("days=0 归一后 = %d / len=%d, want 1/1", one.Days, len(one.Daily))
+	}
+
+	// 窗口外事件不计入：插入一条 8 天前的旧事件后，近 1 天窗口仍只统计 seed 的 8 条，
+	// 且旧设备 old-device 不计入活跃设备。
+	old := TrackingEvent{
+		AppID: 1, EventType: "session", DeviceID: "old-device",
+		LicenseStatus: "pro", Version: "0.1.0", OS: "Windows",
+		ReceivedAt: time.Now().AddDate(0, 0, -8), Payload: []byte(`{}`),
+	}
+	if err := s.RecordTrackingEvent(context.Background(), &old); err != nil {
+		t.Fatalf("RecordTrackingEvent(old): %v", err)
+	}
+	recent, err := s.TrackingSummary(context.Background(), "", 1)
+	if err != nil {
+		t.Fatalf("TrackingSummary(days=1): %v", err)
+	}
+	if recent.Totals.Sessions != 8 {
+		t.Errorf("近 1 天 Sessions = %d, want 8（8 天前的旧事件应被窗口过滤）", recent.Totals.Sessions)
+	}
+	if recent.Totals.ActiveDevices != 4 {
+		t.Errorf("近 1 天 ActiveDevices = %d, want 4（old-device 不应计入）", recent.Totals.ActiveDevices)
+	}
+}

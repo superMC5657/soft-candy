@@ -218,6 +218,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `POST` | `/admin/license-keypairs/validate` | 校验 `{ publicKey, privateKey }` 是否为匹配的 Ed25519 密钥对 |
 | `GET` | `/admin/apps/{slug}/activations?code=` | 查询激活码的设备绑定与已用次数 |
 | `POST` | `/admin/apps/{slug}/activations/{id}/unbind` | 人工解绑设备，释放一个可用次数 |
+| `GET` | `/admin/analytics/summary?app=&days=` | 埋点看板聚合（设计见 `docs/tracking-design.md`）：`app` 缺省统计全部应用，`days` 1..365 默认 14；返回 `{ appSlug, days, totals, daily, byLicense, byVersion, byOS }`（`totals` 含 `sessions` / `activeDevices` / `paidSessions` / `freeSessions`；`daily` 为近 N 天逐日会话数含零值；分组按计数降序；app 不存在 `404 APP_NOT_FOUND`） |
 
 退款链说明：渠道退款失败（`502 REFUND_FAILED`）时订单保持原状态不变，可重试；
 mock 渠道下退款为本地状态变更（无真实资金流）。退款会作废 CDK、拉黑激活码并解绑其全部设备
