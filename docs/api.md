@@ -207,6 +207,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK 并解绑全部设备 → 置 `refunded` → 邮件通知（仅 `paid`） |
 | `GET` | `/admin/apps/{slug}/versions` | 版本发布历史 |
 | `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, sourceType?, downloadUrl, notes?, forceUpdate? }`；`sourceType` 支持 `github` / `oss_cdn`，默认 `oss_cdn`（重复 `409 DUPLICATE_VERSION`） |
+| `DELETE` | `/admin/apps/{slug}/versions/{platform}/{channel}/{version}` | 删除已发布版本条目（不存在 `404 VERSION_NOT_FOUND`）；删除后 `latest` 自动回退到次新版本 |
 | `GET` | `/admin/apps/{slug}/license-levels` | 该产品的 Ed25519 授权等级（含公私钥 PEM） |
 | `POST` | `/admin/apps/{slug}/license-levels` | 手动录入授权等级：`{ name, label?, description?, publicKey, privateKey, features?, enabled? }` |
 | `POST` | `/admin/apps/{slug}/license-levels/generate` | 生成并保存一对 Ed25519 密钥：`{ name, label?, description?, features?, enabled? }` |

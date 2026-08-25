@@ -76,6 +76,7 @@ export const refundOrder = (orderNo) => request('POST', `/api/v1/admin/orders/${
 // 版本
 export const listVersions = (slug) => request('GET', `/api/v1/admin/apps/${slug}/versions`)
 export const publishVersion = (slug, payload) => request('POST', `/api/v1/admin/apps/${slug}/versions`, payload)
+export const deleteVersion = (slug, platform, channel, version) =>
 
 // Ed25519 授权
 export const listLicenseLevels = (slug) => request('GET', `/api/v1/admin/apps/${slug}/license-levels`)

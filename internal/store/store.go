@@ -154,6 +154,8 @@ type Store interface {
 	PublishVersion(ctx context.Context, v *Version) error
 	LatestVersion(ctx context.Context, slug, platform, channel string) (*Version, error)
 	ListVersions(ctx context.Context, slug string) ([]Version, error)
+	// DeleteVersion 删除已发布的版本条目（按 app+platform+channel+version 定位），不存在返回 ErrNotFound
+	DeleteVersion(ctx context.Context, slug, platform, channel, version string) error
 
 	// Ed25519 授权（激活系统）
 	ListLicenseLevels(ctx context.Context, appSlug string) ([]LicenseLevel, error)

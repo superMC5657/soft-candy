@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
-import { listApps, listVersions, publishVersion } from '../../api/admin'
+import { listApps, listVersions, publishVersion, deleteVersion } from '../../api/admin'
 
 const apps = ref([])
 const slug = ref('')
@@ -68,6 +68,22 @@ function fmtTime(iso) {
 
 function sourceLabel(sourceType) {
   return sourceType === 'github' ? 'GitHub' : 'OSS+CDN'
+}
+
+const deleting = ref(false)
+
+async function removeVersion(v) {
+  if (!window.confirm(`删除版本 ${v.version}（${v.channel}）？删除后客户端将无法再获取该版本更新，此操作不可撤销。`)) return
+  deleting.value = true
+  try {
+    await deleteVersion(slug.value, v.platform || 'windows', v.channel || 'stable', v.version)
+    show(`已删除版本 ${v.version}`)
+    loadVersions()
+  } catch (e) {
+    show(e.message ?? '删除失败', 'err')
+  } finally {
+    deleting.value = false
+  }
 }
 
 watch(slug, loadVersions)
@@ -152,11 +168,12 @@ onMounted(() => {
               <th>下载源</th>
               <th>下载地址</th>
               <th>发布时间</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="versions.length === 0">
-              <td colspan="6" class="empty">尚未发布任何版本</td>
+              <td colspan="7" class="empty">尚未发布任何版本</td>
             </tr>
             <tr v-for="v in versions" :key="v.version + v.channel">
               <td class="mono">{{ v.version }}</td>
@@ -165,6 +182,9 @@ onMounted(() => {
               <td>{{ sourceLabel(v.sourceType) }}</td>
               <td class="url"><a :href="v.downloadUrl" target="_blank" rel="noopener">下载</a></td>
               <td>{{ fmtTime(v.publishedAt) }}</td>
+              <td class="ops">
+                <button type="button" class="danger" :disabled="deleting" @click="removeVersion(v)">删除</button>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -330,6 +350,26 @@ tr:last-child td {
 .mono {
   font-family: var(--font-mono);
   font-size: 13px;
+}
+
+.ops button {
+  all: unset;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.ops button.danger {
+  color: var(--danger);
+}
+
+.ops button.danger:hover {
+  text-decoration: underline;
+}
+
+.ops button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .empty {

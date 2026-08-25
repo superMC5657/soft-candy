@@ -254,6 +254,19 @@ func (s *MemoryStore) ListVersions(_ context.Context, slug string) ([]Version, e
 	return out, nil
 }
 
+func (s *MemoryStore) DeleteVersion(_ context.Context, slug, platform, channel, version string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.versions {
+		v := &s.versions[i]
+		if v.AppSlug == slug && v.Platform == platform && v.Channel == channel && v.Version == version {
+			s.versions = append(s.versions[:i], s.versions[i+1:]...)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 // compareVersions 按点分段比较数字版本号（如 1.2.10 > 1.2.9）
 func compareVersions(a, b string) int {
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")

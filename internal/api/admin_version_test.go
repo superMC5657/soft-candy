@@ -111,6 +111,76 @@ func TestAdminVersionDownloadSourceTypes(t *testing.T) {
 	}
 }
 
+func TestAdminDeleteVersion(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	st := store.NewMemoryStore()
+	srv := NewServer(&config.Config{SiteBaseURL: "http://example.com"}, st, &pay.MockProvider{}, &mail.ConsoleSender{})
+	srv.Auth = auth.NewAuthenticator("devpassword", "", false, []byte("test-secret"), time.Hour)
+	token, ok := srv.Auth.Login("devpassword", "")
+	if !ok {
+		t.Fatal("admin login failed")
+	}
+
+	router := gin.New()
+	srv.Register(router)
+
+	// 发布两个版本，随后删除最新版
+	for _, v := range []string{"1.0.0", "2.0.0"} {
+		res := doAuthedJSON(t, router, http.MethodPost, "/api/v1/admin/apps/sujiya/versions", token, map[string]any{
+			"version":     v,
+			"downloadUrl": "https://cdn.example.com/sujiya/" + v + "/setup.exe",
+		})
+		if res.Code != http.StatusCreated {
+			t.Fatalf("publish %s status=%d body=%s", v, res.Code, res.Body.String())
+		}
+	}
+
+	del := doAuthedJSON(t, router, http.MethodDelete,
+		"/api/v1/admin/apps/sujiya/versions/windows/stable/2.0.0", token, nil)
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%s", del.Code, del.Body.String())
+	}
+
+	// 列表不再包含已删除版本
+	res := doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/apps/sujiya/versions", token, nil)
+	var list []store.Version
+	if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(list) != 1 || list[0].Version != "1.0.0" {
+		t.Fatalf("unexpected versions after delete: %+v", list)
+	}
+
+	// 公开接口回退到剩余最新版本
+	latest := doJSON(t, router, http.MethodGet, "/api/v1/apps/sujiya/latest", nil)
+	if latest.Code != http.StatusOK {
+		t.Fatalf("latest status=%d body=%s", latest.Code, latest.Body.String())
+	}
+	var latestV store.Version
+	if err := json.Unmarshal(latest.Body.Bytes(), &latestV); err != nil {
+		t.Fatalf("decode latest: %v", err)
+	}
+	if latestV.Version != "1.0.0" {
+		t.Fatalf("unexpected latest: %+v", latestV)
+	}
+
+	// 重复删除已不存在的版本 → 404 VERSION_NOT_FOUND
+	gone := doAuthedJSON(t, router, http.MethodDelete,
+		"/api/v1/admin/apps/sujiya/versions/windows/stable/2.0.0", token, nil)
+	if gone.Code != http.StatusNotFound {
+		t.Fatalf("delete missing status=%d body=%s", gone.Code, gone.Body.String())
+	}
+	var errBody struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(gone.Body.Bytes(), &errBody); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if errBody.Error != "VERSION_NOT_FOUND" {
+		t.Fatalf("unexpected error: %s", gone.Body.String())
+	}
+}
+
 func doAuthedJSON(t *testing.T, router http.Handler, method, path, token string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var payload []byte

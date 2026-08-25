@@ -714,3 +714,17 @@ func (s *PostgresStore) ListVersions(ctx context.Context, slug string) ([]Versio
 	}
 	return versions, rows.Err()
 }
+
+func (s *PostgresStore) DeleteVersion(ctx context.Context, slug, platform, channel, version string) error {
+	tag, err := s.pool.Exec(ctx, `
+		DELETE FROM app_versions v USING apps a
+		WHERE a.id = v.app_id AND a.slug = $1 AND v.platform = $2 AND v.channel = $3 AND v.version = $4`,
+		slug, platform, channel, version)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

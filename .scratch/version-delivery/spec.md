@@ -1,7 +1,7 @@
 # 版本下载源策略 ✅
 
 > 状态：已实现
-> 更新日期：2026-08-15
+> 更新日期：2026-08-25
 
 ## 需求
 
@@ -18,6 +18,13 @@
 - 管理后台版本发布表单支持下载源选择
 - 公开 `GET /api/v1/apps/{slug}/latest` 返回 `sourceType` + `downloadUrl`
 - e2e 与单元测试覆盖两种下载源
+- **删除已发布版本（2026-08-25）**：管理后台「已发布版本」列表新增删除操作
+  - 后端 `DELETE /api/v1/admin/apps/{slug}/versions/{platform}/{channel}/{version}`，按
+    app+platform+channel+version 唯一键删除，不存在返回 `404 VERSION_NOT_FOUND`
+  - Store 接口新增 `DeleteVersion`（Postgres + Memory 双实现）
+  - 前端版本页表格新增操作列删除按钮，删除前 confirm 确认、删除后刷新列表
+  - 测试 `TestAdminDeleteVersion` 覆盖：删除成功、列表更新、`latest` 公开接口自动回退到次新版本、重复删除 404
+  - 客户端接入无需改动：已删除版本不再出现在 `latest` 检查结果中
 
 ## 未完成
 

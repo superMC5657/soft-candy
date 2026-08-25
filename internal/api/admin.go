@@ -39,6 +39,7 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 
 			authed.GET("/apps/:slug/versions", s.adminListVersions)
 			authed.POST("/apps/:slug/versions", s.adminPublishVersion)
+			authed.DELETE("/apps/:slug/versions/:platform/:channel/:version", s.adminDeleteVersion)
 
 			authed.GET("/apps/:slug/license-levels", s.adminListLicenseLevels)
 			authed.POST("/apps/:slug/license-levels", s.adminCreateLicenseLevel)
@@ -414,6 +415,21 @@ func (s *Server) adminPublishVersion(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, v)
+}
+
+// adminDeleteVersion 删除已发布的版本条目（管理后台"已发布版本"列表操作）。
+// 版本唯一键为 app+platform+channel+version，三者均取自 URL 路径。
+func (s *Server) adminDeleteVersion(c *gin.Context) {
+	err := s.Store.DeleteVersion(c.Request.Context(), c.Param("slug"), c.Param("platform"), c.Param("channel"), c.Param("version"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "VERSION_NOT_FOUND", "版本不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": c.Param("version")})
 }
 
 // getLatestVersion 公开端点：客户端检查更新（共识第 4 节）
