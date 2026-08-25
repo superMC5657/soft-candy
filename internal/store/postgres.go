@@ -330,7 +330,7 @@ func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
 }
 
 // DeleteApp 物理删除产品。orders / cdks 无 ON DELETE CASCADE，有引用时拒绝删除以保留交易审计；
-// app_features / app_license_levels / app_versions 级联清理。
+// app_features / app_license_levels / app_versions / tracking_events 级联清理。
 func (s *PostgresStore) DeleteApp(ctx context.Context, slug string) error {
 	var id int64
 	err := s.pool.QueryRow(ctx, `SELECT id FROM apps WHERE slug = $1`, slug).Scan(&id)
@@ -802,7 +802,7 @@ func (s *PostgresStore) RecordTrackingEvent(ctx context.Context, e *TrackingEven
 }
 
 // TrackingSummary 聚合埋点看板数据。appSlug 为空统计全部应用；days 为自然日窗口（>=1）。
-// 时区用服务器本地时区切分自然日，与开发环境一致；生产如需 UTC 可在配置中统一。
+// 时区以应用进程本地时区切分自然日，概览、趋势与分组共用同一窗口起点。
 func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, days int) (*TrackingSummary, error) {
 	if days < 1 {
 		days = 1
@@ -813,14 +813,14 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 			return nil, err
 		}
 	}
+	start := trackingWindowStart(days)
 	appFilter := `TRUE`
-	args := []any{days}
+	args := []any{start}
 	if appSlug != "" {
 		appFilter = `a.slug = $2`
 		args = append(args, appSlug)
 	}
-	since := fmt.Sprintf(`received_at >= now() - make_interval(days => $1)`)
-	where := fmt.Sprintf(`FROM tracking_events te JOIN apps a ON a.id = te.app_id WHERE %s AND %s`, appFilter, since)
+	where := fmt.Sprintf(`FROM tracking_events te JOIN apps a ON a.id = te.app_id WHERE %s AND received_at >= $1`, appFilter)
 
 	var sum TrackingSummary
 	sum.AppSlug = appSlug
@@ -860,7 +860,6 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 		return nil, err
 	}
 	// 从窗口起点到今日补齐零值（本地时区自然日），保证趋势图连续
-	start := time.Now().AddDate(0, 0, -(days - 1))
 	for i := 0; i < days; i++ {
 		day := start.AddDate(0, 0, i).Format("2006-01-02")
 		sum.Daily = append(sum.Daily, DailyCount{Date: day, Sessions: byDay[day]})

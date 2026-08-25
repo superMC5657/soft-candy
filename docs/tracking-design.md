@@ -198,6 +198,9 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
 - **管理端看板**：`GET /api/v1/admin/analytics/summary?app=&days=`，返回
   概览数字（会话/活跃设备/Pro/Free）、每日趋势（本地自然日、零值补齐）、按授权状态/版本/系统分组；
   前端 `/admin/analytics` 页面展示概览卡片 + 纯 CSS 柱状图 + 分布表
+- **看板契约与窗口**：API 返回 camelCase JSON（`appSlug` / `days` / `totals` / `daily` /
+  `byLicense` / `byVersion` / `byOS`，数组元素为 `date`+`sessions` 或 `key`+`count`）；
+  概览、趋势与分组统一从本地自然日窗口（今天零点往前 `days-1` 天）起算，避免滚动窗口口径不一致
 
 ## 7. 当前边界
 

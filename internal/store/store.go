@@ -144,33 +144,41 @@ type TrackingEvent struct {
 
 // TrackingTotals 是看板顶部概览的聚合数字。
 type TrackingTotals struct {
-	Sessions      int64 // 事件总数（会话数）
-	ActiveDevices int64 // 去重设备数
-	PaidSessions  int64 // licenseStatus=pro 的会话数
-	FreeSessions  int64 // licenseStatus=free 的会话数
+	Sessions      int64 `json:"sessions"`      // 事件总数（会话数）
+	ActiveDevices int64 `json:"activeDevices"` // 去重设备数
+	PaidSessions  int64 `json:"paidSessions"`  // licenseStatus=pro 的会话数
+	FreeSessions  int64 `json:"freeSessions"`  // licenseStatus=free 的会话数
 }
 
 // DailyCount 是每日会话数（自然日，YYYY-MM-DD）。
 type DailyCount struct {
-	Date     string
-	Sessions int64
+	Date     string `json:"date"`
+	Sessions int64  `json:"sessions"`
 }
 
 // CountBy 是按维度分组的计数（license / version / os）。
 type CountBy struct {
-	Key   string
-	Count int64
+	Key   string `json:"key"`
+	Count int64  `json:"count"`
 }
 
 // TrackingSummary 是管理端看板的聚合结果。
 type TrackingSummary struct {
-	AppSlug   string
-	Days      int
-	Totals    TrackingTotals
-	Daily     []DailyCount
-	ByLicense []CountBy
-	ByVersion []CountBy
-	ByOS      []CountBy
+	AppSlug   string         `json:"appSlug"`
+	Days      int            `json:"days"`
+	Totals    TrackingTotals `json:"totals"`
+	Daily     []DailyCount   `json:"daily"`
+	ByLicense []CountBy      `json:"byLicense"`
+	ByVersion []CountBy      `json:"byVersion"`
+	ByOS      []CountBy      `json:"byOS"`
+}
+
+// trackingWindowStart 返回看板聚合的统一起点：今天零点往前 days-1 天。
+// 概览、趋势与分组共用该起点，避免滚动窗口把趋势首日之前的零散事件计入总数。
+func trackingWindowStart(days int) time.Time {
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	return today.AddDate(0, 0, -(days - 1))
 }
 
 // Store 是持久化抽象：生产为 PostgreSQL（共识第 5 节），本地联调可用内存实现
@@ -192,7 +200,7 @@ type Store interface {
 	ListAllApps(ctx context.Context) ([]App, error) // 含已下架
 	CreateApp(ctx context.Context, app *App) error
 	UpdateApp(ctx context.Context, app *App) error // 按 slug 更新（含上下架）并整体替换 features
-	// DeleteApp 物理删除产品（app_features/app_license_levels/app_versions 级联清理）。
+	// DeleteApp 物理删除产品（app_features/app_license_levels/app_versions/tracking_events 级联清理）。
 	// 已有订单或激活码引用时返回 ErrAppHasReferences（保留交易审计）。
 	DeleteApp(ctx context.Context, slug string) error
 	ListOrders(ctx context.Context, f OrderFilter) ([]Order, int, error)

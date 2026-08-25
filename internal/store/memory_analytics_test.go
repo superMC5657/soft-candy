@@ -114,3 +114,60 @@ func TestMemoryTrackingSummary(t *testing.T) {
 		t.Errorf("近 1 天 ActiveDevices = %d, want 4（old-device 不应计入）", recent.Totals.ActiveDevices)
 	}
 }
+
+func TestMemoryDeleteAppClearsTrackingEvents(t *testing.T) {
+	s := NewMemoryStore()
+	ctx := context.Background()
+	seedTracking(t, s, 8)
+
+	if err := s.DeleteApp(ctx, "sujiya"); err != nil {
+		t.Fatalf("DeleteApp(sujiya): %v", err)
+	}
+	sum, err := s.TrackingSummary(ctx, "", 7)
+	if err != nil {
+		t.Fatalf("TrackingSummary(after delete): %v", err)
+	}
+	if sum.Totals.Sessions != 4 || sum.Totals.ActiveDevices != 2 {
+		t.Errorf("删除产品后 Sessions/Devices = %d/%d, want 4/2（埋点应随产品级联清理）",
+			sum.Totals.Sessions, sum.Totals.ActiveDevices)
+	}
+	if _, err := s.TrackingSummary(ctx, "sujiya", 7); !errors.Is(err, ErrNotFound) {
+		t.Errorf("删除后按产品聚合 err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestMemoryTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
+	s := NewMemoryStore()
+	ctx := context.Background()
+	idx := s.appBySlug["sujiya"]
+	appID := s.apps[idx].ID
+	now := time.Now()
+
+	// 昨天同一时刻在旧滚动窗口内，但不在“今天零点”开始的自然日窗口内。
+	events := []TrackingEvent{
+		{AppID: appID, EventType: "session", DeviceID: "window-device", LicenseStatus: "pro",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now.AddDate(0, 0, -1)},
+		{AppID: appID, EventType: "session", DeviceID: "window-device", LicenseStatus: "pro",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now},
+	}
+	for i := range events {
+		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+
+	sum, err := s.TrackingSummary(ctx, "", 1)
+	if err != nil {
+		t.Fatalf("TrackingSummary: %v", err)
+	}
+	if sum.Totals.Sessions != 1 || sum.Totals.ActiveDevices != 1 {
+		t.Errorf("近 1 天 Sessions/Devices = %d/%d, want 1/1（昨天事件不应计入自然日窗口）",
+			sum.Totals.Sessions, sum.Totals.ActiveDevices)
+	}
+	if len(sum.Daily) != 1 || sum.Daily[0].Sessions != 1 {
+		t.Errorf("Daily = %+v, want 仅今日 1 条会话", sum.Daily)
+	}
+	if len(sum.ByLicense) != 1 || sum.ByLicense[0].Count != 1 {
+		t.Errorf("ByLicense = %+v, want 仅 pro 1 条会话", sum.ByLicense)
+	}
+}

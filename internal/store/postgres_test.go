@@ -603,3 +603,42 @@ func TestPGTrackingEvents(t *testing.T) {
 		t.Errorf("删除产品后 Sessions = %d, want 3（埋点应随产品级联清理）", after.Totals.Sessions)
 	}
 }
+
+func TestPGTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	app := &App{Slug: "pg-window", Name: "PG 窗口测试", Category: "测试", Price: 1}
+	if err := s.CreateApp(ctx, app); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+	t.Cleanup(func() { _ = s.DeleteApp(ctx, app.Slug) })
+
+	now := time.Now()
+	events := []TrackingEvent{
+		{AppID: app.ID, EventType: "session", DeviceID: "window-device", LicenseStatus: "pro",
+			Version: "0.5.0", OS: "Windows", EventAt: now.AddDate(0, 0, -1), ReceivedAt: now.AddDate(0, 0, -1)},
+		{AppID: app.ID, EventType: "session", DeviceID: "window-device", LicenseStatus: "pro",
+			Version: "0.5.0", OS: "Windows", EventAt: now, ReceivedAt: now},
+	}
+	for i := range events {
+		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+
+	sum, err := s.TrackingSummary(ctx, "", 1)
+	if err != nil {
+		t.Fatalf("TrackingSummary: %v", err)
+	}
+	if sum.Totals.Sessions != 1 || sum.Totals.ActiveDevices != 1 {
+		t.Errorf("近 1 天 Sessions/Devices = %d/%d, want 1/1（昨天事件不应计入自然日窗口）",
+			sum.Totals.Sessions, sum.Totals.ActiveDevices)
+	}
+	if len(sum.Daily) != 1 || sum.Daily[0].Sessions != 1 {
+		t.Errorf("Daily = %+v, want 仅今日 1 条会话", sum.Daily)
+	}
+	if len(sum.ByLicense) != 1 || sum.ByLicense[0].Count != 1 {
+		t.Errorf("ByLicense = %+v, want 仅 pro 1 条会话", sum.ByLicense)
+	}
+}

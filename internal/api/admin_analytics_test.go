@@ -165,6 +165,25 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 	if sum.Totals.PaidSessions != 2 || sum.Totals.FreeSessions != 1 {
 		t.Errorf("Paid/Free = %d/%d, want 2/1", sum.Totals.PaidSessions, sum.Totals.FreeSessions)
 	}
+	// 契约测试：API 必须返回前端读取的 camelCase JSON 字段，而不是 Go 默认的 PascalCase。
+	var raw map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw summary: %v", err)
+	}
+	for _, key := range []string{"appSlug", "days", "totals", "daily", "byLicense", "byVersion", "byOS"} {
+		if _, ok := raw[key]; !ok {
+			t.Errorf("响应缺少 camelCase 字段 %q: %s", key, res.Body.String())
+		}
+	}
+	totals, ok := raw["totals"].(map[string]any)
+	if !ok {
+		t.Fatalf("totals 不是 JSON 对象: %#v", raw["totals"])
+	}
+	for _, key := range []string{"sessions", "activeDevices", "paidSessions", "freeSessions"} {
+		if _, ok := totals[key]; !ok {
+			t.Errorf("totals 缺少 camelCase 字段 %q: %s", key, res.Body.String())
+		}
+	}
 
 	// 不存在的应用 → 404
 	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/summary?app=no-such-app", token, nil)

@@ -304,6 +304,10 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `TestPGTrackingEvents`（落库/聚合/404/删除产品级联清理埋点，Docker 上 PG 集成测试全量通过）、
   `TestAnalyticsPostRecordsEvent` / `TestAnalyticsPostUnknownApp` / `TestAdminAnalyticsSummary`
   （上报→sink→落库→聚合全链路、404、401、非法 days 回退）
+- **评审修复**：看板聚合结构体补 camelCase JSON tag，API 与前端/`docs/api.md` 契约一致；
+  Memory `DeleteApp` 级联清理 `trackingEvents`，与 Postgres `ON DELETE CASCADE` 一致；
+  概览/趋势/分组统一从本地自然日零点起算（新增 camelCase 原始 JSON 断言、Memory 删除级联测试、
+  双实现跨日边界测试）
 - **未做**：per-app token 鉴权、频率限制、失败重试队列、Web/Wails SDK、外部平台导出
 
 ## 3. 当前本地运行方式

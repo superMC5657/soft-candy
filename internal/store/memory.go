@@ -105,7 +105,7 @@ func (s *MemoryStore) UpdateApp(_ context.Context, app *App) error {
 }
 
 // DeleteApp 物理删除产品：已有订单或激活码引用时拒绝（保留交易审计）；
-// 同时清理该产品的授权等级与版本条目（与 Postgres ON DELETE CASCADE 语义一致）。
+// 同时清理该产品的授权等级、版本条目与埋点（与 Postgres ON DELETE CASCADE 语义一致）。
 func (s *MemoryStore) DeleteApp(_ context.Context, slug string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -143,6 +143,13 @@ func (s *MemoryStore) DeleteApp(_ context.Context, slug string) error {
 		}
 	}
 	s.versions = versions
+	events := s.trackingEvents[:0]
+	for _, e := range s.trackingEvents {
+		if e.AppID != id {
+			events = append(events, e)
+		}
+	}
+	s.trackingEvents = events
 	return nil
 }
 
@@ -685,7 +692,7 @@ func (s *MemoryStore) RecordTrackingEvent(_ context.Context, e *TrackingEvent) e
 }
 
 // TrackingSummary 聚合埋点看板数据，语义与 Postgres 实现一致：
-// 窗口为滚动 now()-days 天，每日趋势按本地自然日分组并补齐零值。
+// 窗口从本地自然日零点起算，概览、趋势与分组共用同一窗口并补齐零值日期。
 func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days int) (*TrackingSummary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -700,7 +707,7 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 		}
 		appID = s.apps[idx].ID
 	}
-	since := time.Now().AddDate(0, 0, -days)
+	start := trackingWindowStart(days)
 
 	var sum TrackingSummary
 	sum.AppSlug = appSlug
@@ -710,7 +717,7 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 		if appID != 0 && e.AppID != appID {
 			continue
 		}
-		if e.ReceivedAt.Before(since) {
+		if e.ReceivedAt.Before(start) {
 			continue
 		}
 		sum.Totals.Sessions++
@@ -729,7 +736,7 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 		if appID != 0 && e.AppID != appID {
 			continue
 		}
-		if e.ReceivedAt.Before(since) {
+		if e.ReceivedAt.Before(start) {
 			continue
 		}
 		if e.DeviceID == "" {
@@ -741,7 +748,6 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 		}
 	}
 	// 每日趋势补齐零值
-	start := time.Now().AddDate(0, 0, -(days - 1))
 	for i := 0; i < days; i++ {
 		day := start.AddDate(0, 0, i).Format("2006-01-02")
 		sum.Daily = append(sum.Daily, DailyCount{Date: day, Sessions: byDay[day]})
@@ -753,7 +759,7 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 			if appID != 0 && e.AppID != appID {
 				continue
 			}
-			if e.ReceivedAt.Before(since) {
+			if e.ReceivedAt.Before(start) {
 				continue
 			}
 			k := key(e)
