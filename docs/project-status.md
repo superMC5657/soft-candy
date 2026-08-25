@@ -273,6 +273,18 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 - **未做**：image-viewer 尚未在管理后台发布版本（`GET /api/v1/apps/image-viewer/latest` 返回 404），
   客户端「检查更新」联调待版本发布后跟进
 
+### 2.17 ✅ 管理后台产品 / 订单删除（2026-08-25）
+
+用户确认语义后落地（`.scratch/admin-delete-app-order/`）：
+
+- **产品删除**（`DELETE /api/v1/admin/apps/{slug}`）：物理删除，功能点/授权等级/版本级联清理；
+  已有订单或激活码引用时 `409 APP_HAS_ORDERS` 拒绝删除（保留交易审计），提示改用下架
+- **订单删除**（`DELETE /api/v1/admin/orders/{orderNo}`）：`pending` / `expired` / `refunded`（未支付或已退款）可删，
+  删除时连带清理该订单激活码与设备绑定记录；已支付未退款订单 `409 ORDER_NOT_DELETABLE` 保留用于售后与审计。
+  已退款订单可手动删除为用户补充确认的需求
+- Store 双实现（Postgres + Memory）语义一致；前端产品上架页与订单页分别新增删除按钮（confirm 确认）
+- 测试 `TestAdminDeleteApp` / `TestAdminDeleteOrder` 覆盖成功、拒绝、404、列表更新
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：

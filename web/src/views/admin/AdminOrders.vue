@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { listOrders, reissueCdk, refundOrder } from '../../api/admin'
+import { listOrders, reissueCdk, refundOrder, deleteOrder } from '../../api/admin'
 
 const STATUS_LABEL = { pending: '待支付', paid: '已支付', expired: '已过期', refunded: '已退款' }
 
@@ -56,6 +56,21 @@ async function doRefund(order) {
     load()
   } catch (e) {
     show(e.message ?? '退款失败', 'err')
+  }
+}
+
+async function doDelete(order) {
+  const isRefunded = order.status === 'refunded'
+  const msg = isRefunded
+    ? `删除已退款订单 ${order.orderNo}？该订单的激活码与设备绑定记录会一并删除，删除后不可恢复。`
+    : `删除订单 ${order.orderNo}？该订单未支付、未发卡，删除后不可恢复。`
+  if (!window.confirm(msg)) return
+  try {
+    await deleteOrder(order.orderNo)
+    show('订单已删除')
+    load()
+  } catch (e) {
+    show(e.message ?? '删除失败', 'err')
   }
 }
 
@@ -118,6 +133,14 @@ onMounted(load)
                 <button type="button" @click="doReissue(o)">补发</button>
                 <button type="button" class="danger" @click="doRefund(o)">退款</button>
               </template>
+              <button
+                v-else-if="o.status === 'pending' || o.status === 'expired' || o.status === 'refunded'"
+                type="button"
+                class="danger"
+                @click="doDelete(o)"
+              >
+                删除
+              </button>
               <span v-else class="no-op">—</span>
             </td>
           </tr>

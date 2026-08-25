@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { listApps, createApp, updateApp, uploadImage } from '../../api/admin'
+import { listApps, createApp, updateApp, uploadImage, deleteApp } from '../../api/admin'
 
 const apps = ref([])
 const notice = ref('')
@@ -122,6 +122,22 @@ async function toggleSale(app) {
   }
 }
 
+const deleting = ref(false)
+
+async function removeApp(app) {
+  if (!window.confirm(`删除产品 ${app.name}（${app.slug}）？仅从未有过订单的产品可删除，删除后不可恢复。`)) return
+  deleting.value = true
+  try {
+    await deleteApp(app.slug)
+    show(`已删除：${app.name}`)
+    load()
+  } catch (e) {
+    show(e.message ?? '删除失败', 'err')
+  } finally {
+    deleting.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -168,6 +184,7 @@ onMounted(load)
             <td class="ops">
               <button type="button" @click="openEdit(app)">编辑</button>
               <button type="button" @click="toggleSale(app)">{{ app.onSale ? '下架' : '上架' }}</button>
+              <button type="button" class="danger" :disabled="deleting" @click="removeApp(app)">删除</button>
             </td>
           </tr>
         </tbody>
@@ -399,6 +416,15 @@ tr:last-child td {
 
 .ops button:hover {
   text-decoration: underline;
+}
+
+.ops button.danger {
+  color: var(--danger);
+}
+
+.ops button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .form-card {

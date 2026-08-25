@@ -212,6 +212,43 @@ func (s *PostgresStore) CountRecentOrdersByEmail(ctx context.Context, email stri
 	return n, err
 }
 
+// DeleteOrder 删除订单条目：pending / expired / refunded（未支付或已退款、无有效发卡服务）可删。
+// 已支付（未退款）订单保留用于售后，返回 ErrOrderNotDeletable。
+// refunded 订单仍可能留有（已作废的）cdks 记录，事务内先删 cdks（activations 级联清理）再删订单，
+// 避免 orders 外键 RESTRICT 与孤儿记录。
+func (s *PostgresStore) DeleteOrder(ctx context.Context, orderNo string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var orderID int64
+	err = tx.QueryRow(ctx, `SELECT id FROM orders WHERE order_no = $1`, orderNo).Scan(&orderID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, orderID).Scan(&status); err != nil {
+		return err
+	}
+	if status != "pending" && status != "expired" && status != "refunded" {
+		return ErrOrderNotDeletable
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM cdks WHERE order_id = $1`, orderID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM orders WHERE id = $1`, orderID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *PostgresStore) CreateCDK(ctx context.Context, orderID, appID int64, code, licenseLevel string, maxUses int) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO cdks (code, order_id, app_id, license_level, max_devices) VALUES ($1, $2, $3, $4, $5)`,
@@ -290,6 +327,30 @@ func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
 		return err
 	}
 	return s.insertAppFeatures(ctx, app)
+}
+
+// DeleteApp 物理删除产品。orders / cdks 无 ON DELETE CASCADE，有引用时拒绝删除以保留交易审计；
+// app_features / app_license_levels / app_versions 级联清理。
+func (s *PostgresStore) DeleteApp(ctx context.Context, slug string) error {
+	var id int64
+	err := s.pool.QueryRow(ctx, `SELECT id FROM apps WHERE slug = $1`, slug).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var refs int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT (SELECT COUNT(*) FROM orders WHERE app_id = $1) + (SELECT COUNT(*) FROM cdks WHERE app_id = $1)`,
+		id).Scan(&refs); err != nil {
+		return err
+	}
+	if refs > 0 {
+		return ErrAppHasReferences
+	}
+	_, err = s.pool.Exec(ctx, `DELETE FROM apps WHERE id = $1`, id)
+	return err
 }
 
 func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order, int, error) {

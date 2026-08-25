@@ -32,10 +32,12 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			authed.GET("/apps", s.adminListApps)
 			authed.POST("/apps", s.adminCreateApp)
 			authed.PUT("/apps/:slug", s.adminUpdateApp)
+			authed.DELETE("/apps/:slug", s.adminDeleteApp)
 
 			authed.GET("/orders", s.adminListOrders)
 			authed.POST("/orders/:orderNo/reissue-cdk", s.adminReissueCDK)
 			authed.POST("/orders/:orderNo/refund", s.adminRefund)
+			authed.DELETE("/orders/:orderNo", s.adminDeleteOrder)
 
 			authed.GET("/apps/:slug/versions", s.adminListVersions)
 			authed.POST("/apps/:slug/versions", s.adminPublishVersion)
@@ -233,6 +235,24 @@ func (s *Server) adminUpdateApp(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"slug": req.Slug})
 }
 
+// adminDeleteApp 物理删除产品：已有订单或激活码时拒绝（保留交易审计），提示改用下架。
+func (s *Server) adminDeleteApp(c *gin.Context) {
+	err := s.Store.DeleteApp(c.Request.Context(), c.Param("slug"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+		return
+	}
+	if errors.Is(err, store.ErrAppHasReferences) {
+		s.apiError(c, http.StatusConflict, "APP_HAS_ORDERS", "该产品已有交易记录，无法删除，可改为下架")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": c.Param("slug")})
+}
+
 // ---------- 订单 ----------
 
 func (s *Server) adminListOrders(c *gin.Context) {
@@ -344,6 +364,26 @@ func (s *Server) adminRefund(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"orderNo": orderNo, "status": "refunded"})
+}
+
+// adminDeleteOrder 删除订单条目：pending / expired / refunded（未支付或已退款）可删，
+// 已支付未退款订单保留用于售后审计。
+func (s *Server) adminDeleteOrder(c *gin.Context) {
+	orderNo := c.Param("orderNo")
+	err := s.Store.DeleteOrder(c.Request.Context(), orderNo)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "ORDER_NOT_FOUND", "订单不存在")
+		return
+	}
+	if errors.Is(err, store.ErrOrderNotDeletable) {
+		s.apiError(c, http.StatusConflict, "ORDER_NOT_DELETABLE", "仅待支付、已过期或已退款订单可删除")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": orderNo})
 }
 
 // ---------- 版本发布 ----------

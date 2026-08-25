@@ -101,6 +101,48 @@ func (s *MemoryStore) UpdateApp(_ context.Context, app *App) error {
 	return nil
 }
 
+// DeleteApp 物理删除产品：已有订单或激活码引用时拒绝（保留交易审计）；
+// 同时清理该产品的授权等级与版本条目（与 Postgres ON DELETE CASCADE 语义一致）。
+func (s *MemoryStore) DeleteApp(_ context.Context, slug string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, ok := s.appBySlug[slug]
+	if !ok {
+		return ErrNotFound
+	}
+	id := s.apps[idx].ID
+	for _, o := range s.orders {
+		if o.AppID == id {
+			return ErrAppHasReferences
+		}
+	}
+	for _, c := range s.cdkByOrder {
+		if c.AppID == id {
+			return ErrAppHasReferences
+		}
+	}
+	s.apps = append(s.apps[:idx], s.apps[idx+1:]...)
+	delete(s.appBySlug, slug)
+	for i := idx; i < len(s.apps); i++ { // 删除中间元素后重建索引
+		s.appBySlug[s.apps[i].Slug] = i
+	}
+	levels := s.licenseLevels[:0]
+	for _, l := range s.licenseLevels {
+		if l.AppSlug != slug {
+			levels = append(levels, l)
+		}
+	}
+	s.licenseLevels = levels
+	versions := s.versions[:0]
+	for _, v := range s.versions {
+		if v.AppSlug != slug {
+			versions = append(versions, v)
+		}
+	}
+	s.versions = versions
+	return nil
+}
+
 func (s *MemoryStore) GetAppBySlug(_ context.Context, slug string) (*App, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -328,6 +370,41 @@ func (s *MemoryStore) MarkOrderExpired(_ context.Context, orderNo string) error 
 		return ErrNotPending
 	}
 	o.Status = "expired"
+	return nil
+}
+
+// DeleteOrder 删除订单条目：pending / expired / refunded（未支付或已退款、无有效发卡服务）可删。
+// 已支付（未退款）订单保留用于售后与审计，返回 ErrOrderNotDeletable。
+// 连带清理该订单的激活码与设备绑定（与 Postgres 事务内删 cdks、activations 级联语义一致）。
+func (s *MemoryStore) DeleteOrder(_ context.Context, orderNo string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o, ok := s.orders[orderNo]
+	if !ok {
+		return ErrNotFound
+	}
+	if o.Status != "pending" && o.Status != "expired" && o.Status != "refunded" {
+		return ErrOrderNotDeletable
+	}
+	if rec, ok := s.cdkByOrder[o.ID]; ok {
+		delete(s.cdkByCode, rec.Code)
+		delete(s.cdkByOrder, o.ID)
+	}
+	kept := s.activations[:0]
+	for _, a := range s.activations {
+		if a.CDKID != o.ID {
+			kept = append(kept, a)
+		}
+	}
+	s.activations = kept
+	delete(s.orders, orderNo)
+	delete(s.orderByID, o.ID)
+	for i, e := range s.orderSeq {
+		if e.OrderNo == orderNo {
+			s.orderSeq = append(s.orderSeq[:i], s.orderSeq[i+1:]...)
+			break
+		}
+	}
 	return nil
 }
 

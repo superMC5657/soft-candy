@@ -52,6 +52,7 @@ export function getAuthConfig() {
 export const listApps = () => request('GET', '/api/v1/admin/apps')
 export const createApp = (payload) => request('POST', '/api/v1/admin/apps', payload)
 export const updateApp = (slug, payload) => request('PUT', `/api/v1/admin/apps/${slug}`, payload)
+export const deleteApp = (slug) => request('DELETE', `/api/v1/admin/apps/${encodeURIComponent(slug)}`)
 
 // 图片上传（multipart，返回 { url }）
 export async function uploadImage(file) {
@@ -72,11 +73,13 @@ export function listOrders({ status = '', email = '', limit = 20, offset = 0 } =
 }
 export const reissueCdk = (orderNo) => request('POST', `/api/v1/admin/orders/${orderNo}/reissue-cdk`)
 export const refundOrder = (orderNo) => request('POST', `/api/v1/admin/orders/${orderNo}/refund`)
+export const deleteOrder = (orderNo) => request('DELETE', `/api/v1/admin/orders/${encodeURIComponent(orderNo)}`)
 
 // 版本
 export const listVersions = (slug) => request('GET', `/api/v1/admin/apps/${slug}/versions`)
 export const publishVersion = (slug, payload) => request('POST', `/api/v1/admin/apps/${slug}/versions`, payload)
 export const deleteVersion = (slug, platform, channel, version) =>
+  request('DELETE', `/api/v1/admin/apps/${slug}/versions/${encodeURIComponent(platform)}/${encodeURIComponent(channel)}/${encodeURIComponent(version)}`)
 
 // Ed25519 授权
 export const listLicenseLevels = (slug) => request('GET', `/api/v1/admin/apps/${slug}/license-levels`)

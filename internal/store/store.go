@@ -7,13 +7,15 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("not found")
-	ErrNotPending    = errors.New("order not pending")
-	ErrNotPaid       = errors.New("order not paid")
-	ErrDuplicate     = errors.New("duplicate entry")
-	ErrDuplicateCDK  = errors.New("cdk already exists for order")
-	ErrRevoked       = errors.New("cdk revoked")
-	ErrLimitExceeded = errors.New("activation limit exceeded")
+	ErrNotFound          = errors.New("not found")
+	ErrNotPending        = errors.New("order not pending")
+	ErrNotPaid           = errors.New("order not paid")
+	ErrDuplicate         = errors.New("duplicate entry")
+	ErrDuplicateCDK      = errors.New("cdk already exists for order")
+	ErrRevoked           = errors.New("cdk revoked")
+	ErrLimitExceeded     = errors.New("activation limit exceeded")
+	ErrAppHasReferences  = errors.New("app has orders or cdks, cannot delete")
+	ErrOrderNotDeletable = errors.New("order status not deletable")
 )
 
 type Feature struct {
@@ -144,7 +146,13 @@ type Store interface {
 	ListAllApps(ctx context.Context) ([]App, error) // 含已下架
 	CreateApp(ctx context.Context, app *App) error
 	UpdateApp(ctx context.Context, app *App) error // 按 slug 更新（含上下架）并整体替换 features
+	// DeleteApp 物理删除产品（app_features/app_license_levels/app_versions 级联清理）。
+	// 已有订单或激活码引用时返回 ErrAppHasReferences（保留交易审计）。
+	DeleteApp(ctx context.Context, slug string) error
 	ListOrders(ctx context.Context, f OrderFilter) ([]Order, int, error)
+	// DeleteOrder 删除订单条目，pending / expired / refunded（未支付或已退款）可删，
+	// 连带清理其激活码与设备绑定；已支付未退款订单返回 ErrOrderNotDeletable（保留售后审计）。
+	DeleteOrder(ctx context.Context, orderNo string) error
 	// RevokeCDKsByOrder 作废订单下所有激活码并记录原因，同时解绑其全部设备绑定
 	// （共识第 6 节退款串联；replace 补发换码时旧码绑定一并清退）。
 	RevokeCDKsByOrder(ctx context.Context, orderID int64, reason RevokeReason) error

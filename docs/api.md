@@ -201,10 +201,12 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `GET` | `/admin/apps` | 全部产品（含下架，带 `onSale`） |
 | `POST` | `/admin/apps` | 新增产品（slug 小写字母数字连字符 2-32 位；重复 `409 DUPLICATE_SLUG`） |
 | `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架、激活次数与默认授权等级；slug 不可改） |
+| `DELETE` | `/admin/apps/{slug}` | 物理删除产品（功能点/授权等级/版本级联清理）；已有订单或激活码引用时 `409 APP_HAS_ORDERS`，保留交易审计 |
 | `POST` | `/admin/media` | 上传图片（multipart 字段 `file`）：嗅探限 PNG/JPEG/WebP/GIF，≤5MB，返回 `201 { "url": "/uploads/apps/<随机名>" }`；封面与功能点配图先上传拿 URL 再随产品提交 |
 | `GET` | `/admin/orders?status=&email=&limit=&offset=` | 订单分页列表，返回 `{ orders, total }` |
 | `POST` | `/admin/orders/{orderNo}/reissue-cdk` | 补发卡密：作废旧码 → 生成新码 → 邮件补发（仅 `paid`） |
 | `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK 并解绑全部设备 → 置 `refunded` → 邮件通知（仅 `paid`） |
+| `DELETE` | `/admin/orders/{orderNo}` | 删除订单条目，`pending` / `expired` / `refunded`（未支付或已退款）可删；删除时连带清理该订单激活码与设备绑定记录；已支付未退款订单 `409 ORDER_NOT_DELETABLE`，保留售后审计 |
 | `GET` | `/admin/apps/{slug}/versions` | 版本发布历史 |
 | `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, sourceType?, downloadUrl, notes?, forceUpdate? }`；`sourceType` 支持 `github` / `oss_cdn`，默认 `oss_cdn`（重复 `409 DUPLICATE_VERSION`） |
 | `DELETE` | `/admin/apps/{slug}/versions/{platform}/{channel}/{version}` | 删除已发布版本条目（不存在 `404 VERSION_NOT_FOUND`）；删除后 `latest` 自动回退到次新版本 |
