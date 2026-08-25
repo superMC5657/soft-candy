@@ -237,8 +237,8 @@ onMounted(load)
       </div>
     </div>
 
-    <!-- 表单模式 -->
-    <form v-else class="form-card" @submit.prevent="submit">
+    <!-- 表单模式：仅在新增/编辑时显示（与列表模式互斥） -->
+    <form v-if="editing" class="form-card" @submit.prevent="submit">
       <h2>{{ isCreate ? '新增产品' : `编辑 · ${form.name}` }}</h2>
       <div class="grid">
         <label>
