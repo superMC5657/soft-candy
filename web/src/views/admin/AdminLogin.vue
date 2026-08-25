@@ -6,7 +6,8 @@ import { getAuthConfig, login, setToken } from '../../api/admin'
 const router = useRouter()
 const password = ref('')
 const code = ref('')
-const totpEnabled = ref(true)
+const totpEnabled = ref(false)
+const configReady = ref(false)
 const loading = ref(false)
 const error = ref('')
 
@@ -15,7 +16,10 @@ async function loadAuthConfig() {
     const config = await getAuthConfig()
     totpEnabled.value = config.totpEnabled !== false
   } catch {
-    // 默认按启用处理，避免后端要求动态码时前端误判
+    // 请求失败时按启用处理，避免后端要求动态码时前端误判
+    totpEnabled.value = true
+  } finally {
+    configReady.value = true
   }
 }
 
@@ -48,7 +52,7 @@ async function submit() {
         <span>密码</span>
         <input v-model="password" type="password" autocomplete="current-password" required />
       </label>
-      <label v-if="totpEnabled">
+      <label v-if="configReady && totpEnabled">
         <span>动态码（TOTP）</span>
         <input v-model="code" inputmode="numeric" maxlength="6" placeholder="6 位数字" required />
       </label>

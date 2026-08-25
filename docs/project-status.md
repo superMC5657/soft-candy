@@ -81,6 +81,8 @@
 - 修复产品上架页列表与页头文字间距，列表起始高度与激活授权、版本发布页对齐（`.scratch/admin-list-alignment/`）
 - 修复产品上架页编辑面板与页头文字间距，编辑面板与列表模式起始高度对齐（`.scratch/admin-edit-panel-spacing/`）
 - 激活授权页产品选择器从右侧往左缩进 10%，不再贴紧页面最右侧（`.scratch/admin-license-product-picker-prominence/`）
+- 修复登录页 TOTP 输入框闪烁：`totpEnabled` 初始值改为 `false` 并加 `configReady` 门控，
+  配置加载完成前不再按「默认启用」渲染动态码框（关闭 TOTP 后打开登录页不再先闪出动态码输入框）
 
 ### 2.5 版本分发
 
