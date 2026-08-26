@@ -841,6 +841,96 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 	return &sum, nil
 }
 
+// TrackingRetention 聚合埋点留存分析（口径与 Postgres 实现一致）：
+//   - cohort 日 = 设备首次活跃日（该设备最早的 received_at 自然日）；
+//   - cohort 大小 = 首次活跃于该日的去重设备数；
+//   - 留存点 = cohort 日 + retentionDays[N] 当天仍活跃（有事件）的设备数与留存率。
+//
+// 窗口限制为 cohort 日 >= trackingWindowStart(days)；未到期的留存点由 retentionPoints 过滤。
+func (s *MemoryStore) TrackingRetention(_ context.Context, appSlug string, days int) (*TrackingRetention, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if days < 1 {
+		days = 1
+	}
+	appID := int64(0)
+	if appSlug != "" {
+		idx, ok := s.appBySlug[appSlug]
+		if !ok {
+			return nil, ErrNotFound
+		}
+		appID = s.apps[idx].ID
+	}
+	start := trackingWindowStart(days)
+	dayOf := func(t time.Time) string { return t.Format("2006-01-02") }
+
+	// 每设备的首次活跃日（全量历史，不受窗口限制——cohort 日由窗口过滤）
+	firstByDevice := map[string]string{}
+	// 每设备活跃过哪些自然日（用于留存观察点判断）
+	activeDaysByDevice := map[string]map[string]struct{}{}
+	for _, e := range s.trackingEvents {
+		if appID != 0 && e.AppID != appID {
+			continue
+		}
+		if e.DeviceID == "" {
+			continue
+		}
+		d := dayOf(e.ReceivedAt)
+		if _, ok := activeDaysByDevice[e.DeviceID]; !ok {
+			activeDaysByDevice[e.DeviceID] = map[string]struct{}{}
+		}
+		activeDaysByDevice[e.DeviceID][d] = struct{}{}
+		if prev, ok := firstByDevice[e.DeviceID]; !ok || d < prev {
+			firstByDevice[e.DeviceID] = d
+		}
+	}
+
+	// cohort 日 -> 设备数 / 各留存点留存设备数
+	cohortByDay := map[string]map[string]struct{}{}
+	for device, first := range firstByDevice {
+		if first < dayOf(start) {
+			continue // 首次活跃早于窗口起点，不算本窗口 cohort
+		}
+		if _, ok := cohortByDay[first]; !ok {
+			cohortByDay[first] = map[string]struct{}{}
+		}
+		cohortByDay[first][device] = struct{}{}
+	}
+	// 补齐窗口内零 cohort 日期，保证表格连续（与 Daily 零值补齐一致）
+	ret := &TrackingRetention{AppSlug: appSlug, Days: days, Cohorts: []RetentionCohort{}}
+	for i := 0; i < days; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		devices := cohortByDay[day]
+		cohortSize := int64(len(devices))
+		retained := map[int]int64{}
+		if cohortSize > 0 {
+			for _, n := range retentionDays {
+				target := addDays(day, n)
+				for device := range devices {
+					if _, ok := activeDaysByDevice[device][target]; ok {
+						retained[n]++
+					}
+				}
+			}
+		}
+		ret.Cohorts = append(ret.Cohorts, RetentionCohort{
+			Date:      day,
+			Devices:   cohortSize,
+			Retention: retentionPoints(day, cohortSize, retained),
+		})
+	}
+	return ret, nil
+}
+
+// addDays 对 "2006-01-02" 日期字符串做纯天数加减（不依赖时区）。
+func addDays(day string, n int) string {
+	d, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return ""
+	}
+	return d.AddDate(0, 0, n).Format("2006-01-02")
+}
+
 // featureCounts 从各应用原始负载的 formats 字段统计功能使用分布；指定 app（appID != 0）
 // 时仅统计该应用且键不拼前缀；全部应用（appID == 0）时键拼为 "appSlug/格式"，避免不同
 // 应用的同名 formats 键被静默相加（与 Postgres 的 CASE 拆桶语义一致）。其它应用未提供

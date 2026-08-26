@@ -1,13 +1,17 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
-import { exportAnalytics, getAnalyticsSummary, listApps } from '../../api/admin'
+import { exportAnalytics, getAnalyticsRetention, getAnalyticsSummary, listApps } from '../../api/admin'
 
 const apps = ref([])
 const slug = ref('') // 空 = 全部应用
 const days = ref(14)
 const summary = ref(null)
+const retention = ref(null)
 const error = ref('')
 const loading = ref(false)
+
+// 留存观察点列（与后端 store.retentionDays 一致）
+const retentionDays = [1, 3, 7, 14, 30]
 
 async function loadApps() {
   try {
@@ -22,6 +26,7 @@ async function loadSummary() {
   error.value = ''
   try {
     summary.value = await getAnalyticsSummary(slug.value, days.value)
+    retention.value = await getAnalyticsRetention(slug.value, days.value)
   } catch (e) {
     error.value = e.message ?? '加载数据失败'
   } finally {
@@ -41,6 +46,13 @@ function barHeight(sessions) {
 
 function fmtCount(n) {
   return (n ?? 0).toLocaleString('zh-CN')
+}
+
+// 留存率展示：命中观察点才会返回（未到期被后端过滤），否则显示 "—"
+function retentionCell(cohort, day) {
+  const p = (cohort.retention ?? []).find((r) => r.day === day)
+  if (!p) return '—'
+  return `${fmtCount(p.devices)} / ${p.rate.toFixed(1)}%`
 }
 
 async function downloadCsv() {
@@ -108,6 +120,33 @@ async function downloadCsv() {
             <span class="bar" :style="{ height: barHeight(d.sessions) + '%' }"></span>
             <span class="bar-label">{{ d.date.slice(5) }}</span>
           </div>
+        </div>
+      </div>
+
+      <div class="chart-card" v-if="retention">
+        <h2>留存分析（近 {{ retention.days }} 天新增设备）</h2>
+        <p class="card-hint">
+          cohort = 设备首次活跃日；表格为首次活跃于该日期的设备数，以及第 1/3/7/14/30 天仍有活跃的设备数 / 留存率。
+          未到期（尚未到达观察日）显示 —。
+        </p>
+        <div class="retention-scroll">
+          <table class="retention-table">
+            <thead>
+              <tr>
+                <th>首次活跃日</th>
+                <th class="num">新增设备</th>
+                <th class="num" v-for="d in retentionDays" :key="d">第 {{ d }} 天</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="c in retention.cohorts" :key="c.date">
+                <td>{{ c.date }}</td>
+                <td class="num">{{ fmtCount(c.devices) }}</td>
+                <td class="num" v-for="d in retentionDays" :key="d">{{ retentionCell(c, d) }}</td>
+              </tr>
+              <tr v-if="retention.cohorts.length === 0"><td :colspan="2 + retentionDays.length" class="empty">暂无数据</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -317,6 +356,44 @@ async function downloadCsv() {
   font-size: 15px;
   font-weight: 600;
   margin-bottom: 16px;
+}
+
+/* 留存分析表格：横向可滚动，防止窄屏挤压 */
+.retention-scroll {
+  overflow-x: auto;
+}
+
+.retention-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.retention-table th,
+.retention-table td {
+  text-align: left;
+  padding: 8px 6px;
+  border-bottom: 1px solid #f0f0f3;
+  white-space: nowrap;
+}
+
+.retention-table th {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.retention-table td.num,
+.retention-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.retention-table .empty {
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 16px 0;
+  white-space: normal;
 }
 
 .bars {

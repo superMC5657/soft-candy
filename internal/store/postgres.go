@@ -982,3 +982,105 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 	}
 	return &sum, nil
 }
+
+// TrackingRetention 聚合埋点留存分析（口径与 TrackingSummary 一致）：
+//   - cohort 日 = 设备首次活跃日（该设备在 tracking_events 中最早的 received_at 自然日）；
+//   - cohort 大小 = 首次活跃于该日的去重设备数；
+//   - 留存点 = cohort 日 + retentionDays[N] 当天仍活跃（有事件）的设备数与留存率。
+//
+// 窗口限制为 cohort 日 >= trackingWindowStart(days)（只看窗口内新增设备）；
+// 未到期的留存点（cohort 日 + N 在未来）由 retentionPoints 过滤不返回。
+func (s *PostgresStore) TrackingRetention(ctx context.Context, appSlug string, days int) (*TrackingRetention, error) {
+	if days < 1 {
+		days = 1
+	}
+	// 按应用过滤时先校验存在（与 Memory 实现一致返回 ErrNotFound）
+	if appSlug != "" {
+		if _, err := s.GetAppBySlug(ctx, appSlug); err != nil {
+			return nil, err
+		}
+	}
+	start := trackingWindowStart(days)
+	appFilter := `TRUE`
+	args := []any{start}
+	if appSlug != "" {
+		appFilter = `a.slug = $2`
+		args = append(args, appSlug)
+	}
+	// first_day 用 DATE_TRUNC 取数据服务的自然日（与 TrackingSummary 的日口径一致）；
+	// 留存观察点对 cohort 日做 date + N 运算，直接比对每天活跃设备集合。
+	// FILTER 子句行数与 store.retentionDays 一一对应（1/3/7/14/30 天）。
+	rows, err := s.pool.Query(ctx, `
+		WITH first_seen AS (
+			SELECT te.device_id,
+			       DATE_TRUNC('day', MIN(te.received_at))::date AS first_day
+			FROM tracking_events te
+			JOIN apps a ON a.id = te.app_id
+			WHERE `+appFilter+` AND te.device_id <> ''
+			GROUP BY te.device_id
+		),
+		daily_active AS (
+			SELECT DISTINCT te.device_id, DATE_TRUNC('day', te.received_at)::date AS day
+			FROM tracking_events te
+			JOIN apps a ON a.id = te.app_id
+			WHERE `+appFilter+` AND te.device_id <> ''
+		)
+		SELECT to_char(fs.first_day, 'YYYY-MM-DD') AS day,
+		       COUNT(*) AS cohort_size,
+		       COUNT(*) FILTER (WHERE EXISTS (
+		           SELECT 1 FROM daily_active da
+		           WHERE da.device_id = fs.device_id AND da.day = fs.first_day + 1)),
+		       COUNT(*) FILTER (WHERE EXISTS (
+		           SELECT 1 FROM daily_active da
+		           WHERE da.device_id = fs.device_id AND da.day = fs.first_day + 3)),
+		       COUNT(*) FILTER (WHERE EXISTS (
+		           SELECT 1 FROM daily_active da
+		           WHERE da.device_id = fs.device_id AND da.day = fs.first_day + 7)),
+		       COUNT(*) FILTER (WHERE EXISTS (
+		           SELECT 1 FROM daily_active da
+		           WHERE da.device_id = fs.device_id AND da.day = fs.first_day + 14)),
+		       COUNT(*) FILTER (WHERE EXISTS (
+		           SELECT 1 FROM daily_active da
+		           WHERE da.device_id = fs.device_id AND da.day = fs.first_day + 30))
+		FROM first_seen fs
+		WHERE fs.first_day >= $1
+		GROUP BY fs.first_day
+		ORDER BY fs.first_day`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ret := &TrackingRetention{AppSlug: appSlug, Days: days, Cohorts: []RetentionCohort{}}
+	byDay := map[string]RetentionCohort{}
+	for rows.Next() {
+		var (
+			dayStr               string
+			cohortSize           int64
+			d1, d3, d7, d14, d30 int64
+			retained             = map[int]int64{}
+		)
+		if err := rows.Scan(&dayStr, &cohortSize, &d1, &d3, &d7, &d14, &d30); err != nil {
+			return nil, err
+		}
+		retained[1], retained[3], retained[7], retained[14], retained[30] = d1, d3, d7, d14, d30
+		byDay[dayStr] = RetentionCohort{
+			Date:      dayStr,
+			Devices:   cohortSize,
+			Retention: retentionPoints(dayStr, cohortSize, retained),
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// 补齐窗口内零 cohort 日期（与 Memory 实现一致，保证表格连续）
+	for i := 0; i < days; i++ {
+		day := start.AddDate(0, 0, i).Format("2006-01-02")
+		if c, ok := byDay[day]; ok {
+			ret.Cohorts = append(ret.Cohorts, c)
+		} else {
+			ret.Cohorts = append(ret.Cohorts, RetentionCohort{Date: day, Retention: []RetentionPoint{}})
+		}
+	}
+	return ret, nil
+}

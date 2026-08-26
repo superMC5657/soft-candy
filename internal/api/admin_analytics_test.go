@@ -227,6 +227,113 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 	}
 }
 
+// TestAdminAnalyticsRetention 覆盖留存分析端点：鉴权、cohort 语义、404、非法 days 回退。
+func TestAdminAnalyticsRetention(t *testing.T) {
+	st, router, token, _ := newAnalyticsFixture(t)
+	ctx := context.Background()
+	app, err := st.GetAppBySlug(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("GetAppBySlug: %v", err)
+	}
+	now := time.Now()
+	noon := func(daysAgo int) time.Time {
+		d := now.AddDate(0, 0, -daysAgo)
+		return time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, d.Location())
+	}
+	for _, ev := range []store.TrackingEvent{
+		{AppID: app.ID, EventType: "session", DeviceID: "r-d0", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: noon(1), ReceivedAt: noon(1), Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "r-d0", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: noon(0), ReceivedAt: noon(0), Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "r-d1", LicenseStatus: "free", Version: "0.4.0", OS: "Windows", Arch: "arm64", EventAt: noon(1), ReceivedAt: noon(1), Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "r-d2", LicenseStatus: "free", Version: "0.4.0", OS: "Windows", Arch: "arm64", EventAt: noon(3), ReceivedAt: noon(3), Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "r-d2", LicenseStatus: "free", Version: "0.4.0", OS: "Windows", Arch: "arm64", EventAt: noon(0), ReceivedAt: noon(0), Payload: []byte(`{}`)},
+	} {
+		if err := st.RecordTrackingEvent(ctx, &ev); err != nil {
+			t.Fatalf("RecordTrackingEvent: %v", err)
+		}
+	}
+
+	// 未认证 → 401
+	res := doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/retention?app=sujiya&days=7", "", nil)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("未认证 status=%d, want 401", res.Code)
+	}
+
+	// 正常聚合
+	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/retention?app=sujiya&days=7", token, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("retention status=%d body=%s", res.Code, res.Body.String())
+	}
+	var ret store.TrackingRetention
+	if err := json.Unmarshal(res.Body.Bytes(), &ret); err != nil {
+		t.Fatalf("decode retention: %v", err)
+	}
+	if ret.Days != 7 || len(ret.Cohorts) != 7 {
+		t.Errorf("Days/len(Cohorts) = %d/%d, want 7/7", ret.Days, len(ret.Cohorts))
+	}
+	byDay := map[string]store.RetentionCohort{}
+	for _, c := range ret.Cohorts {
+		byDay[c.Date] = c
+	}
+	yesterday := noon(1).Format("2006-01-02")
+	// 昨天 cohort：r-d0 + r-d1，第 1 天仅 r-d0 活跃 → 1 台 50%
+	c := byDay[yesterday]
+	if c.Devices != 2 {
+		t.Errorf("昨天 cohort 设备数 = %d, want 2", c.Devices)
+	}
+	found := false
+	for _, p := range c.Retention {
+		if p.Day == 1 {
+			found = true
+			if p.Devices != 1 || p.Rate != 50 {
+				t.Errorf("第 1 天留存 = %+v, want Devices=1 Rate=50", p)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("昨天 cohort 缺少第 1 天留存点: %+v", c.Retention)
+	}
+	// 3 天前 cohort：r-d2 首次活跃于 3 天前 + 今天活跃 → 第 3 天留存 1 台
+	c3 := byDay[noon(3).Format("2006-01-02")]
+	if c3.Devices != 1 {
+		t.Errorf("day3 cohort 设备数 = %d, want 1", c3.Devices)
+	}
+	for _, p := range c3.Retention {
+		if p.Day == 3 && (p.Devices != 1 || p.Rate != 100) {
+			t.Errorf("第 3 天留存 = %+v, want Devices=1 Rate=100", p)
+		}
+	}
+
+	// 契约测试：响应含 camelCase 字段
+	var raw map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw retention: %v", err)
+	}
+	for _, key := range []string{"appSlug", "days", "cohorts"} {
+		if _, ok := raw[key]; !ok {
+			t.Errorf("响应缺少 camelCase 字段 %q: %s", key, res.Body.String())
+		}
+	}
+
+	// 不存在的应用 → 404
+	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/retention?app=no-such-app", token, nil)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("不存在应用 status=%d, want 404", res.Code)
+	}
+
+	// 非法 days → 回退默认 14
+	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/retention?days=abc", token, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("非法 days status=%d", res.Code)
+	}
+	var fallback store.TrackingRetention
+	if err := json.Unmarshal(res.Body.Bytes(), &fallback); err != nil {
+		t.Fatalf("decode fallback: %v", err)
+	}
+	if fallback.Days != 14 || len(fallback.Cohorts) != 14 {
+		t.Errorf("非法 days 回退后 Days/len = %d/%d, want 14/14", fallback.Days, len(fallback.Cohorts))
+	}
+}
+
 func TestAdminAnalyticsExport(t *testing.T) {
 	st, router, token, _ := newAnalyticsFixture(t)
 	ctx := context.Background()

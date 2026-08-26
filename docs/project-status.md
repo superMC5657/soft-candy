@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-26
+> 更新日期：2026-08-28
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -32,7 +32,7 @@
 | 邮件送达 CDK | ✅ 已完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；真实授权码已实测（2026-08-25 前，QQ 邮箱成功送达收件箱，`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
-| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）；per-app token 鉴权与频率限制已完成（见 2.19） |
+| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流 + 留存分析完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）与按日留存分析（见 2.30）；per-app token 鉴权与频率限制已完成（见 2.19） |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -527,6 +527,26 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   不相加、不出现裸键、单产品时纯键），并更新 PG 全量聚合断言为带前缀键；
   `go test ./...`、PG 集成测试、`npm run build` 全绿。
 
+### 2.30 ✅ 埋点留存分析（cohort = 设备首次活跃日，2026-08-28）
+
+`docs/project-status.md` §4.5 最后一处看板未完成项落地：留存分析维度
+（设计确认：image-viewer 只在退出时上报会话统计、无独立注册事件，故 cohort 采用**设备首次活跃日**
+而非"首次会话/注册日"，即该设备在 `tracking_events` 中最早的 `received_at` 自然日）。
+
+- **API**：`GET /api/v1/admin/analytics/retention?app=&days=`（`app`/`days` 参数与 summary 一致，
+  默认 14 天窗口，1..365）；返回 `{ appSlug, days, cohorts }`，`cohorts` 窗口内每天一行
+  `{ date, devices, retention }`（零 cohort 日期补齐）：`devices` 为该日首次活跃设备数，
+  `retention` 为 `[{ day, devices, rate }]`（`day` ∈ 1/3/7/14/30，留存率百分数 1 位小数）
+- **双实现**：Postgres（CTE `first_seen` 取每设备最早 received_at + `daily_active` 每日活跃集合，
+  cohort 日 + N 天 `EXISTS` 判断留存，零 cohort 日期由 Go 侧补齐）与 Memory（同口径遍历实现）
+  语义一致；未到期（cohort 日 + N 在未来）观察点不返回，前端显示 "—"
+- **前端**：看板页新增「留存分析」卡片（首次活跃日 / 新增设备 / 第 1/3/7/14/30 天
+  设备数+留存率表格，横向滚动防窄屏挤压）
+- **测试**：`TestMemoryTrackingRetention` + `TestPGTrackingRetention`（PG 集成）覆盖 cohort
+  大小、第 1/3 天留存、未到期过滤、app 过滤/404、零值补齐；`TestAdminAnalyticsRetention`
+  覆盖鉴权、camelCase 契约、404、非法 days 回退；
+  `go test ./...`（含 PG 集成）、`go vet ./...`、`npm run build` 全绿
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：
@@ -620,8 +640,9 @@ go build -o .dev/backend.exe .
 - 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、
   首个客户端（看图王）会话统计真实上报（见 2.16）、canonical event 落库 `tracking_events` +
   管理端数据看板（见 2.18）、per-app token 埋点鉴权与频率限制（见 2.19）、
-  落库失败重试队列 analytics_outbox（见 2.27）
-- 未完成：更丰富看板维度（留存分析）；~~Web/Wails SDK、外部平台导出~~（已明确不做，
+  落库失败重试队列 analytics_outbox（见 2.27）、按日留存分析（见 2.30）
+- 未完成：~~更丰富看板维度（留存分析）~~（已随 2.30 完成：cohort = 设备首次活跃日的每日留存表）；
+  ~~Web/Wails SDK、外部平台导出~~（已明确不做，
   见 4.7：客户端直接按 `docs/api-for-app/client-analytics.md` 协议上报，埋点仅服务本店看板）
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~

@@ -110,6 +110,9 @@ export const unbindActivation = (slug, id) => request('POST', `/api/v1/admin/app
 export const getAnalyticsSummary = (app, days) =>
   request('GET', `/api/v1/admin/analytics/summary?app=${encodeURIComponent(app ?? '')}&days=${days}`)
 
+export const getAnalyticsRetention = (app, days) =>
+  request('GET', `/api/v1/admin/analytics/retention?app=${encodeURIComponent(app ?? '')}&days=${days}`)
+
 export async function exportAnalytics(app, days) {
   const qs = new URLSearchParams({ app: encodeURIComponent(app ?? ''), days: String(days) })
   const res = await fetch(`/api/v1/admin/analytics/export?${qs}`, {

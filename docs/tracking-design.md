@@ -1,7 +1,7 @@
 # 埋点上报设计（tracking-design）
 
-> 状态：基础版 + 落库/看板/鉴权限流/导出/失败重试队列已实现
-> 更新日期：2026-08-27
+> 状态：基础版 + 落库/看板/鉴权限流/导出/失败重试队列/留存分析已实现
+> 更新日期：2026-08-28
 > 适用范围：soft-candy 后端接收各桌面应用埋点，当前以 image-viewer（看图王）为第一个接入方——
 > 客户端已按本文档协议实现并正常退出时真实上报（接入记录见 `docs/project-status.md` 2.16）；
 > canonical event 已落库 `tracking_events`，管理后台提供数据看板（见 `.scratch/analytics-dashboard/spec.md`）。
@@ -170,12 +170,14 @@ server.Analytics.Register("my-app", &MyAppComponent{})
   `.scratch/analytics-dashboard/spec.md`）
 - ✅ per-app token 埋点鉴权与频率限制（见 §6.1；服务端字段校验随组件解析实现）
 - ✅ 本地队列和失败重试（analytics_outbox，见 §6.1；落库失败入队、worker 退避重试、管理端查看/重试）
+- ✅ 按日留存分析（`GET /admin/analytics/retention`，cohort = 设备首次活跃日的每日留存表格，见 §6.1）
 - ~~增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook~~（明确不做，见本仓库
   `docs/project-status.md` §4.7：埋点仅服务本店管理看板，不向第三方分析平台投递）
 
 > 已确认不再纳入的演进项：**Web/Wails 埋点 SDK**（客户端按 `docs/api-for-app/client-analytics.md`
 > 协议直接 HTTP 上报即可，image-viewer 已按此接入，见 §2.16）与**外部 Sink 投递**
-> （外部分析平台 / Webhook）。后续埋点演进只剩看板侧维度增强（留存分析）。
+> （外部分析平台 / Webhook）。看板侧维度增强（留存分析，见 §6.1）已落地；
+> 后续埋点演进只剩新客户端接入各自的解析组件与按需新增维度。
 
 ## 6.1 落库/看板与失败重试队列（2026-08-27 已实现 ✅）
 
@@ -214,6 +216,13 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
   防止同名键被相加。前端 `/admin/analytics` 页面展示概览卡片 + 纯 CSS 柱状图 + 分布表。
 - **导出（2026-08-26 补齐）**：`GET /api/v1/admin/analytics/export?app=&days=` 按看板同口径导出 CSV，
   前端「导出 CSV」按钮直接下载。
+- **留存分析（2026-08-28 补齐）**：`GET /api/v1/admin/analytics/retention?app=&days=`，
+  cohort 口径 = **设备首次活跃日**（该设备在 `tracking_events` 中最早的 `received_at` 自然日），
+  非"首次会话/注册"——image-viewer 只在退出时上报会话统计，没有独立注册事件，首次活跃日即新增设备日；
+  `days` 控制 cohort 日窗口（今天零点往前 `days-1` 天，与看板一致），窗口内每天一行（零 cohort 日期补齐），
+  列为 cohort 设备数 + 第 1/3/7/14/30 天仍活跃的设备数与留存率（百分比，1 位小数，四舍五入；
+  留存率 = 留存设备数 / cohort 设备数 × 100）。未到期（cohort 日 + N 在未来）的观察点不返回，
+  前端显示 "—"；空 device_id 的事件不参与 cohort（与活跃设备口径一致）。
 - **看板契约与窗口**：API 返回 camelCase JSON（`appSlug` / `days` / `totals` / `daily` /
   `byLicense` / `byVersion` / `byOS` / `byArch` / `byFeature`，数组元素为 `date`+`sessions` 或 `key`+`count`，
   `byFeature` 键为 `appSlug/格式`（未指定 `app` 时，防跨产品同名键相加）或纯格式名（指定 `app` 时）；

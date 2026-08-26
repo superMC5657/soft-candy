@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"soft-candy/internal/analytics"
@@ -184,6 +185,60 @@ type TrackingSummary struct {
 	ByFeature []CountBy      `json:"byFeature"`
 }
 
+// retentionDays 是留存分析的观察点列表：设备首次活跃日（cohort 日）后第 N 天
+// 仍活跃的设备数与留存率。Postgres / Memory 双实现与前端共用该口径。
+var retentionDays = []int{1, 3, 7, 14, 30}
+
+// retentionPoints 由 cohort 日与各观察点留存设备数组装留存点列表：
+//   - 未到期（cohort 日 + N 在未来）的点不返回，前端显示 "—"；
+//   - 留存率 = 留存设备数 / cohort 设备数 × 100，保留 1 位小数。
+//
+// 日期按本地时区自然日解析（"2006-01-02" 纯日期运算，与 Postgres 的 DATE_TRUNC
+// 口径一致；Postgres 数据库与 Go 进程时区一致的部署下无偏差）。
+func retentionPoints(cohortDay string, cohortSize int64, retained map[int]int64) []RetentionPoint {
+	d, err := time.ParseInLocation("2006-01-02", cohortDay, time.Local)
+	if err != nil {
+		return nil
+	}
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	out := []RetentionPoint{}
+	for _, n := range retentionDays {
+		if d.AddDate(0, 0, n).After(today) {
+			continue // 未到期
+		}
+		r := retained[n]
+		rate := 0.0
+		if cohortSize > 0 {
+			rate = math.Round(float64(r)/float64(cohortSize)*1000) / 10
+		}
+		out = append(out, RetentionPoint{Day: n, Devices: r, Rate: rate})
+	}
+	return out
+}
+
+// RetentionPoint 是某 cohort 在首次活跃后第 Day 天的留存结果。
+// 未到期（cohort 日 + Day 在未来）的点不返回，前端显示 "—"。
+type RetentionPoint struct {
+	Day     int     `json:"day"`
+	Devices int64   `json:"devices"` // 第 Day 天仍活跃的设备数
+	Rate    float64 `json:"rate"`    // 留存率（%），1 位小数
+}
+
+// RetentionCohort 是一个设备首次活跃日（cohort 日）的留存数据。
+type RetentionCohort struct {
+	Date      string           `json:"date"`   // 首次活跃日 YYYY-MM-DD
+	Devices   int64            `json:"devices"` // 该日首次活跃设备数（cohort 大小）
+	Retention []RetentionPoint `json:"retention"`
+}
+
+// TrackingRetention 是管理端看板的留存分析结果。
+type TrackingRetention struct {
+	AppSlug string            `json:"appSlug"`
+	Days    int               `json:"days"`
+	Cohorts []RetentionCohort `json:"cohorts"`
+}
+
 // trackingWindowStart 返回看板聚合的统一起点：今天零点往前 days-1 天。
 // 概览、趋势与分组共用该起点，避免滚动窗口把趋势首日之前的零散事件计入总数。
 func trackingWindowStart(days int) time.Time {
@@ -253,6 +308,10 @@ type Store interface {
 	RecordTrackingEvent(ctx context.Context, e *TrackingEvent) error
 	// TrackingSummary 聚合埋点看板数据；appSlug 为空统计全部应用，days 为自然日窗口。
 	TrackingSummary(ctx context.Context, appSlug string, days int) (*TrackingSummary, error)
+	// TrackingRetention 聚合埋点留存分析：按设备首次活跃日（cohort 日）分组，
+	// 统计 cohort 大小为该日首次活跃的设备数，留存点为第 retentionDays 天仍活跃的
+	// 设备数与留存率；appSlug 为空统计全部应用，days 为 cohort 日窗口（自然日）。
+	TrackingRetention(ctx context.Context, appSlug string, days int) (*TrackingRetention, error)
 
 	// 邮件持久化队列管理（管理端查看/重试，mail_outbox 已落库）。
 	// ListMailOutbox 按状态分页返回邮件，status 为空表示全部。

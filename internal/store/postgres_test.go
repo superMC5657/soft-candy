@@ -757,3 +757,101 @@ func TestPGTrackingSummaryByFeatureSplitsByApp(t *testing.T) {
 		t.Fatalf("ByFeature(sujiya) = %+v, want png=2", one.ByFeature)
 	}
 }
+
+// TestPGTrackingRetention 覆盖 Postgres 留存分析（口径与 Memory 一致）：
+// cohort 日 = 设备首次活跃日；留存点为 cohort 日 + 1/3/7 天仍活跃的设备数/率；
+// 未到期点不返回；按 app 过滤与不存在 app 返回 ErrNotFound。
+func TestPGTrackingRetention(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	app := &App{Slug: "pg-retention", Name: "PG 留存测试", Category: "测试", Price: 1, OnSale: true}
+	if err := s.CreateApp(ctx, app); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+	t.Cleanup(func() { _ = s.DeleteApp(ctx, app.Slug) })
+
+	now := time.Now()
+	noon := func(daysAgo int) time.Time {
+		d := now.AddDate(0, 0, -daysAgo)
+		return time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, d.Location())
+	}
+	basic := TrackingEvent{EventType: "session", LicenseStatus: "free",
+		Version: "0.5.0", OS: "Windows", Arch: "x86_64", Payload: []byte("{}")}
+	mk := func(device string, daysAgo int) TrackingEvent {
+		e := basic
+		e.AppID = app.ID
+		e.DeviceID = device
+		e.EventAt = noon(daysAgo)
+		e.ReceivedAt = noon(daysAgo)
+		return e
+	}
+	events := []TrackingEvent{
+		mk("pgd0", 1), mk("pgd0", 0), // 昨天首次 + 今天活跃 → 第 1 天留存
+		mk("pgd1", 1),                // 昨天首次 + 今天不活跃 → 第 1 天流失
+		mk("pgd2", 4), mk("pgd2", 1), // 4 天前首次 + 昨天活跃 → 第 3 天留存
+		mk("pgd3", 0), // 今天首次 → 全部未到期
+	}
+	for i := range events {
+		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+
+	ret, err := s.TrackingRetention(ctx, app.Slug, 7)
+	if err != nil {
+		t.Fatalf("TrackingRetention: %v", err)
+	}
+	if len(ret.Cohorts) != 7 {
+		t.Fatalf("Cohorts 长度 = %d, want 7（零值日期补齐）", len(ret.Cohorts))
+	}
+	byDay := map[string]RetentionCohort{}
+	for _, c := range ret.Cohorts {
+		byDay[c.Date] = c
+	}
+	yesterday := noon(1).Format("2006-01-02")
+	today := noon(0).Format("2006-01-02")
+	day4ago := noon(4).Format("2006-01-02")
+	find := func(pts []RetentionPoint, day int) *RetentionPoint {
+		for i := range pts {
+			if pts[i].Day == day {
+				return &pts[i]
+			}
+		}
+		return nil
+	}
+
+	c := byDay[yesterday]
+	if c.Devices != 2 {
+		t.Errorf("昨天 cohort 设备数 = %d, want 2", c.Devices)
+	}
+	if p := find(c.Retention, 1); p == nil || p.Devices != 1 || p.Rate != 50 {
+		t.Errorf("昨天 cohort 第 1 天留存 = %+v, want Devices=1 Rate=50", p)
+	}
+	if p := find(c.Retention, 3); p != nil {
+		t.Errorf("昨天 cohort 第 3 天未到期却返回: %+v", p)
+	}
+
+	c4 := byDay[day4ago]
+	if c4.Devices != 1 {
+		t.Errorf("day4ago cohort 设备数 = %d, want 1", c4.Devices)
+	}
+	if p := find(c4.Retention, 1); p == nil || p.Devices != 0 {
+		t.Errorf("day4ago cohort 第 1 天留存 = %+v, want Devices=0", p)
+	}
+	if p := find(c4.Retention, 3); p == nil || p.Devices != 1 || p.Rate != 100 {
+		t.Errorf("day4ago cohort 第 3 天留存 = %+v, want Devices=1 Rate=100", p)
+	}
+
+	ct := byDay[today]
+	if ct.Devices != 1 {
+		t.Errorf("今天 cohort 设备数 = %d, want 1", ct.Devices)
+	}
+	if len(ct.Retention) != 0 {
+		t.Errorf("今天 cohort 留存点 = %+v, want 空（全部未到期）", ct.Retention)
+	}
+
+	if _, err := s.TrackingRetention(ctx, "no-such-app", 7); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在 app err = %v, want ErrNotFound", err)
+	}
+}

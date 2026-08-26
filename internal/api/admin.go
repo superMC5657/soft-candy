@@ -60,6 +60,7 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 
 			// 埋点看板（设计见 docs/tracking-design.md）
 			authed.GET("/analytics/summary", s.adminAnalyticsSummary)
+			authed.GET("/analytics/retention", s.adminAnalyticsRetention)
 			authed.GET("/analytics/export", s.adminAnalyticsExport)
 
 			// 邮件持久化队列管理（mail_outbox 管理端查看/重试）
@@ -544,6 +545,28 @@ func (s *Server) adminAnalyticsSummary(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, summary)
+}
+
+// adminAnalyticsRetention 返回埋点留存分析（设计见 docs/tracking-design.md）。
+// GET /api/v1/admin/analytics/retention?app=<slug>&days=<1..365>，app 缺省统计全部应用，days 缺省 14。
+// 语义：cohort 日 = 设备首次活跃日，cohort 大小为该日新增设备数，留存点为
+// cohort 日 + 1/3/7/14/30 天仍活跃（有事件）的设备数与留存率。
+func (s *Server) adminAnalyticsRetention(c *gin.Context) {
+	app := c.Query("app")
+	days := 14
+	if d, err := strconv.Atoi(c.DefaultQuery("days", "14")); err == nil && d > 0 && d <= 365 {
+		days = d
+	}
+	retention, err := s.Store.TrackingRetention(c.Request.Context(), app, days)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, retention)
 }
 
 // adminListMailOutbox 返回邮件持久化队列分页列表（管理端查看 pending / sent / dropped 与失败原因）。

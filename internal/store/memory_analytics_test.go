@@ -341,3 +341,133 @@ func TestAddFeatureCountClampsAtMaxInt64(t *testing.T) {
 		t.Fatalf("addFeatureCount(maxInt64, 1) = %d, want %d", got, maxInt64)
 	}
 }
+
+// TestMemoryTrackingRetention 覆盖留存分析：cohort 日 = 设备首次活跃日，
+// 留存点为 cohort 日 + 1/3/7/14/30 天仍活跃的设备数/率；未到期点不返回；
+// 窗口内零 cohort 日期补齐；按 app 过滤与不存在 app 返回 ErrNotFound。
+func TestMemoryTrackingRetention(t *testing.T) {
+	s := NewMemoryStore()
+	ctx := context.Background()
+
+	now := time.Now()
+	noon := func(daysAgo int) time.Time {
+		d := now.AddDate(0, 0, -daysAgo)
+		return time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, d.Location())
+	}
+	type ev struct {
+		device  string
+		daysAgo int
+	}
+	// 设备 d0：昨天首次活跃 + 今天活跃（第 1 天留存）
+	// 设备 d1：昨天首次活跃 + 今天不活跃（第 1 天流失）
+	// 设备 d2：4 天前首次活跃 + 昨天活跃（第 3 天留存）
+	// 设备 d3：今天首次活跃（未到期，无留存点）
+	// 设备 other：属于另一个 app（sujiya），不应计入 image-viewer 过滤结果
+	app, err := s.GetAppBySlug(ctx, "jianqiexia")
+	if err != nil {
+		t.Fatalf("GetAppBySlug: %v", err)
+	}
+	other := s.apps[s.appBySlug["sujiya"]].ID
+	events := []ev{
+		{"d0", 1}, {"d0", 0},
+		{"d1", 1},
+		{"d2", 4}, {"d2", 1},
+		{"d3", 0},
+		{"other", 1},
+	}
+	for i, e := range events {
+		appID := app.ID
+		if e.device == "other" {
+			appID = other
+		}
+		ev := TrackingEvent{
+			AppID: appID, EventType: "session", DeviceID: e.device,
+			LicenseStatus: "free", Version: "0.5.0", OS: "Windows", Arch: "x86_64",
+			EventAt: noon(e.daysAgo), ReceivedAt: noon(e.daysAgo), Payload: []byte("{}"),
+		}
+		if err := s.RecordTrackingEvent(ctx, &ev); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+
+	ret, err := s.TrackingRetention(ctx, "jianqiexia", 7)
+	if err != nil {
+		t.Fatalf("TrackingRetention: %v", err)
+	}
+	// 窗口 7 天应补齐 7 个 cohort 日期
+	if len(ret.Cohorts) != 7 {
+		t.Fatalf("Cohorts 长度 = %d, want 7（零值日期补齐）", len(ret.Cohorts))
+	}
+	byDay := map[string]RetentionCohort{}
+	for _, c := range ret.Cohorts {
+		byDay[c.Date] = c
+	}
+	yesterday := noon(1).Format("2006-01-02")
+	today := noon(0).Format("2006-01-02")
+	day4ago := noon(4).Format("2006-01-02")
+
+	// 昨天 cohort：d0/d1 两个设备，第 1 天留存 = d0 → 1 台 50%
+	c := byDay[yesterday]
+	if c.Devices != 2 {
+		t.Errorf("昨天 cohort 设备数 = %d, want 2", c.Devices)
+	}
+	find := func(pts []RetentionPoint, day int) *RetentionPoint {
+		for i := range pts {
+			if pts[i].Day == day {
+				return &pts[i]
+			}
+		}
+		return nil
+	}
+	p1 := find(c.Retention, 1)
+	if p1 == nil || p1.Devices != 1 || p1.Rate != 50 {
+		t.Errorf("昨天 cohort 第 1 天留存 = %+v, want Devices=1 Rate=50", p1)
+	}
+	if p3 := find(c.Retention, 3); p3 != nil {
+		t.Errorf("昨天 cohort 第 3 天未到期却返回: %+v", p3)
+	}
+
+	// 4 天前 cohort：d2 一台，第 3 天留存（d2 昨天活跃）= 1 台 100%
+	c4 := byDay[day4ago]
+	if c4.Devices != 1 {
+		t.Errorf("day4ago cohort 设备数 = %d, want 1", c4.Devices)
+	}
+	if p := find(c4.Retention, 1); p == nil || p.Devices != 0 {
+		t.Errorf("day4ago cohort 第 1 天留存 = %+v, want Devices=0", p)
+	}
+	if p := find(c4.Retention, 3); p == nil || p.Devices != 1 || p.Rate != 100 {
+		t.Errorf("day4ago cohort 第 3 天留存 = %+v, want Devices=1 Rate=100", p)
+	}
+	if p := find(c4.Retention, 7); p != nil {
+		t.Errorf("day4ago cohort 第 7 天未到期却返回: %+v", p)
+	}
+
+	// 今天 cohort：d3 一台，全部观察点未到期 → 无留存点
+	ct := byDay[today]
+	if ct.Devices != 1 {
+		t.Errorf("今天 cohort 设备数 = %d, want 1", ct.Devices)
+	}
+	if len(ct.Retention) != 0 {
+		t.Errorf("今天 cohort 留存点 = %+v, want 空（全部未到期）", ct.Retention)
+	}
+
+	// 按 app 过滤：other 设备不计入
+	if _, err := s.TrackingRetention(ctx, "no-such-app", 7); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在 app err = %v, want ErrNotFound", err)
+	}
+	all, err := s.TrackingRetention(ctx, "", 7)
+	if err != nil {
+		t.Fatalf("TrackingRetention(all): %v", err)
+	}
+	// 全部应用时 yesterday cohort 应包含 other 设备 → 3 台；第 1 天留存 d0 + other 均今天活跃…
+	// other 昨天首次活跃今天不活跃，所以第 1 天仍只有 d0 → 1 台 33.3%
+	allByDay := map[string]RetentionCohort{}
+	for _, c := range all.Cohorts {
+		allByDay[c.Date] = c
+	}
+	if ca := allByDay[yesterday]; ca.Devices != 3 {
+		t.Errorf("全部应用昨天 cohort 设备数 = %d, want 3", ca.Devices)
+	} else if p := find(ca.Retention, 1); p == nil || p.Devices != 1 || p.Rate != 33.3 {
+		t.Errorf("全部应用昨天 cohort 第 1 天留存 = %+v, want Devices=1 Rate=33.3", p)
+	}
+}
