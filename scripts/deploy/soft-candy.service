@@ -1,0 +1,20 @@
+[Unit]
+Description=soft-candy store
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=softcandy
+Group=softcandy
+WorkingDirectory=/opt/soft-candy
+Environment=APP_ENV=release
+EnvironmentFile=/etc/soft-candy/.env.release
+ExecStart=/opt/soft-candy/soft-candy
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65535
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

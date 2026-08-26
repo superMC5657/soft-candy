@@ -1,6 +1,6 @@
 # 埋点上报设计（tracking-design）
 
-> 状态：基础版 + 落库/看板已实现
+> 状态：基础版 + 落库/看板/鉴权限流/导出已实现
 > 更新日期：2026-08-25
 > 适用范围：soft-candy 后端接收各桌面应用埋点，当前以 image-viewer（看图王）为第一个接入方——
 > 客户端已按本文档协议实现并正常退出时真实上报（接入记录见 `docs/project-status.md` 2.16）；
@@ -196,10 +196,12 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
   `version` / `os` / `arch` / `event_at` / `received_at` / `payload`（JSONB 原始负载）
 - **落库尽力而为**：解析失败返回 502；落库失败只记日志不阻塞客户端（存储故障不应拖累上报）
 - **管理端看板**：`GET /api/v1/admin/analytics/summary?app=&days=`，返回
-  概览数字（会话/活跃设备/Pro/Free）、每日趋势（本地自然日、零值补齐）、按授权状态/版本/系统分组；
-  前端 `/admin/analytics` 页面展示概览卡片 + 纯 CSS 柱状图 + 分布表
+  概览数字（会话/活跃设备/Pro/Free）、每日趋势（本地自然日、零值补齐）、
+  按授权状态/版本/系统/架构/图片格式分组；前端 `/admin/analytics` 页面展示概览卡片 + 纯 CSS 柱状图 + 分布表。
+- **导出（2026-08-26 补齐）**：`GET /api/v1/admin/analytics/export?app=&days=` 按看板同口径导出 CSV，
+  前端「导出 CSV」按钮直接下载。
 - **看板契约与窗口**：API 返回 camelCase JSON（`appSlug` / `days` / `totals` / `daily` /
-  `byLicense` / `byVersion` / `byOS`，数组元素为 `date`+`sessions` 或 `key`+`count`）；
+  `byLicense` / `byVersion` / `byOS` / `byArch` / `byFeature`，数组元素为 `date`+`sessions` 或 `key`+`count`）；
   概览、趋势与分组统一从本地自然日窗口（今天零点往前 `days-1` 天）起算，避免滚动窗口口径不一致
 - **埋点鉴权与限流（2026-08-25 随邮件队列一起补齐）**：管理后台产品列表「埋点 Token」按钮
   生成 32 字节随机 hex token（`POST /admin/apps/{slug}/analytics-token`），存储于

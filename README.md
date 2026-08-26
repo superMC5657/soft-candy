@@ -44,6 +44,10 @@ pwsh scripts/dev.ps1        # 一键启动；-Stop 停止
 | 存储 | `STORE_DRIVER` | `memory` | `postgres` 生产用；`memory` 仅本地联调，重启即失 |
 | | `DATABASE_URL` | — | PostgreSQL 连接串 |
 | | `UPLOAD_DIR` | `uploads` | 管理端媒体上传目录（经 `/uploads` 静态服务） |
+| | `STORAGE_DRIVER` | `local` | 安装包存储：`local` 写 `UPLOAD_DIR/binaries`；`oss` 使用阿里云 OSS REST 签名直传 |
+| | `STORAGE_OSS_BUCKET` / `STORAGE_OSS_ENDPOINT` | — / `https://oss-cn-hangzhou.aliyuncs.com` | OSS bucket 与不含 bucket 的 endpoint |
+| | `STORAGE_OSS_ACCESS_KEY_ID` / `STORAGE_OSS_ACCESS_KEY_SECRET` | — | OSS AccessKey（生产必须用最小权限子账号） |
+| | `STORAGE_OSS_CDN_BASE_URL` | — | OSS 文件的公开/CDN 访问前缀，返回给版本发布的 `downloadUrl` |
 | 支付 | `PAYMENT_PROVIDER` | `mock` | `hupijiao` 为虎皮椒；mock 提供模拟支付页 |
 | | `HUPIJIAO_APPID` / `HUPIJIAO_APPSECRET` | — | 虎皮椒商户凭据 |
 | | `HUPIJIAO_API_URL` / `HUPIJIAO_REFUND_URL` | 官方地址 | 支付/退款接口地址 |
@@ -123,12 +127,18 @@ soft-candy/
 | `pwsh scripts/e2e-admin.ps1` | 管理端 API 全流程 e2e 验证 |
 | `go run ./scripts/mailtest <收件邮箱>` | 按 SMTP 配置发测试邮件，验证送达 |
 | `go run ./scripts/totcp <BASE32_SECRET>` | 打印管理端 TOTP 动态码 |
+| `pwsh scripts/ci-check.ps1` | 本地 CI：`go vet` + `go test` + `npm run build` |
+| `pwsh scripts/smoke-public.ps1` | 对运行中的服务做前台路由/公开 API smoke（默认 `:8080`） |
+| `pwsh scripts/deploy/build-release.ps1` | 构建发布单二进制 `dist/soft-candy.exe` |
+| 详见 [scripts/deploy/README.md](scripts/deploy/README.md) | 生产部署模板：systemd / Nginx / 备份 / 安装脚本 |
 
 ## 文档索引
 
 | 文档 | 内容 |
 |---|---|
 | [docs/consensus.md](docs/consensus.md) | 需求共识：定位、商业模式、授权与分发方案、MVP 边界（实现的权威依据） |
+| [CONTEXT.md](CONTEXT.md) | 领域术语与核心流说明（单上下文仓库） |
+| [docs/adr/](docs/adr/) | 架构决策记录：授权、邮件 outbox、埋点、单二进制部署 |
 | [docs/project-status.md](docs/project-status.md) | 项目状态单一入口：已完成/规划中工作、本地环境搭建 |
 | [docs/api.md](docs/api.md) | 商店前后端 API 契约 |
 | [docs/api-for-app/](docs/api-for-app/) | 上架应用（桌面客户端，框架不限）接入文档：激活授权、检查更新、埋点上报；首个接入方看图王 image-viewer 已实测 |

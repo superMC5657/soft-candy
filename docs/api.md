@@ -157,6 +157,11 @@ JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/i
 | `STORE_DRIVER` | `memory` | `postgres` 生产 / `memory` 本地联调（重启丢数据） |
 | `DATABASE_URL` | — | PostgreSQL 连接串，schema 启动时自动迁移 |
 | `UPLOAD_DIR` | `uploads` | 管理端上传图片的本地目录，经 `/uploads` 静态服务（immutable 缓存）；备份需包含 |
+| `STORAGE_DRIVER` | `local` | 安装包上传：`local` 写 `UPLOAD_DIR/binaries`；`oss` 使用阿里云 OSS REST 签名 |
+| `STORAGE_OSS_BUCKET` | — | OSS bucket（`STORAGE_DRIVER=oss` 时必填） |
+| `STORAGE_OSS_ENDPOINT` | `https://oss-cn-hangzhou.aliyuncs.com` | OSS endpoint，不含 bucket |
+| `STORAGE_OSS_ACCESS_KEY_ID` / `STORAGE_OSS_ACCESS_KEY_SECRET` | — | OSS AccessKey 凭据 |
+| `STORAGE_OSS_CDN_BASE_URL` | — | 公开/CDN 前缀；为空时返回 endpoint+bucket URL |
 | `PAYMENT_PROVIDER` | `mock` | `hupijiao` 需配 `HUPIJIAO_APPID`、`HUPIJIAO_APPSECRET` |
 | `HUPIJIAO_API_URL` | `https://api.xunhupay.com/payment/do.html` | 虎皮椒下单接口地址（按公开文档默认值） |
 | `MAIL_PROVIDER` | `console` | `smtp` 需配 `SMTP_USER`、`SMTP_PASS`（QQ 邮箱授权码） |
@@ -204,6 +209,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `DELETE` | `/admin/apps/{slug}` | 物理删除产品（功能点/授权等级/版本级联清理）；已有订单或激活码引用时 `409 APP_HAS_ORDERS`，保留交易审计 |
 | `POST` | `/admin/apps/{slug}/analytics-token` | 生成/重置产品的埋点上报鉴权 token（32 字节随机 hex，旧 token 立即失效），返回 `{ slug, analyticsToken }`；客户端上报须带 `Authorization: Bearer <token>`（见 `docs/api-for-app/client-analytics.md`） |
 | `POST` | `/admin/media` | 上传图片（multipart 字段 `file`）：嗅探限 PNG/JPEG/WebP/GIF，≤5MB，返回 `201 { "url": "/uploads/apps/<随机名>" }`；封面与功能点配图先上传拿 URL 再随产品提交 |
+| `POST` | `/admin/binaries` | 上传安装包（multipart 字段 `file`，≤2GB），按 `STORAGE_DRIVER` 写本地 `/uploads/binaries/` 或 OSS，返回 `201 { "url": "<downloadUrl>" }`；供版本发布表单先上传再发布 |
 | `GET` | `/admin/orders?status=&email=&limit=&offset=` | 订单分页列表，返回 `{ orders, total }` |
 | `POST` | `/admin/orders/{orderNo}/reissue-cdk` | 补发卡密：作废旧码 → 生成新码 → 邮件补发（仅 `paid`） |
 | `POST` | `/admin/orders/{orderNo}/refund` | 一键退款：渠道退款 → 作废 CDK 并解绑全部设备 → 置 `refunded` → 邮件通知（仅 `paid`） |
@@ -220,7 +226,10 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `GET` | `/admin/apps/{slug}/activations?code=` | 查询激活码的设备绑定与已用次数 |
 | `GET` | `/admin/apps/{slug}/recent-activations?limit=100` | 该应用最近激活记录（按激活时间倒序，默认/上限 100 条，`limit` 1..100），供设备绑定页未查询状态展示 |
 | `POST` | `/admin/apps/{slug}/activations/{id}/unbind` | 人工解绑设备，释放一个可用次数 |
-| `GET` | `/admin/analytics/summary?app=&days=` | 埋点看板聚合（设计见 `docs/tracking-design.md`）：`app` 缺省统计全部应用，`days` 1..365 默认 14；返回 `{ appSlug, days, totals, daily, byLicense, byVersion, byOS }`，字段均为 camelCase：`totals` 为 `{ sessions, activeDevices, paidSessions, freeSessions }`，`daily` 为 `[{ date, sessions }]` 且近 N 天含零值，分组为 `[{ key, count }]` 按计数降序；窗口按本地自然日从今天零点往前 `days-1` 天起算，概览/趋势/分组同口径；app 不存在 `404 APP_NOT_FOUND`） |
+| `GET` | `/admin/analytics/summary?app=&days=` | 埋点看板聚合（设计见 `docs/tracking-design.md`）：`app` 缺省统计全部应用，`days` 1..365 默认 14；返回 `{ appSlug, days, totals, daily, byLicense, byVersion, byOS, byArch, byFeature }`，字段均为 camelCase：`totals` 为 `{ sessions, activeDevices, paidSessions, freeSessions }`，`daily` 为 `[{ date, sessions }]` 且近 N 天含零值，分组为 `[{ key, count }]` 按计数降序；窗口按本地自然日从今天零点往前 `days-1` 天起算，概览/趋势/分组同口径；`byFeature` 来自 image-viewer `formats` 负载；app 不存在 `404 APP_NOT_FOUND`） |
+| `GET` | `/admin/analytics/export?app=&days=` | 导出看板同口径 CSV（totals / daily / byLicense / byVersion / byOS / byArch / byFeature），返回 `text/csv` 附件；未认证 `401`，app 不存在 `404 APP_NOT_FOUND` |
+| `GET` | `/admin/mail/outbox?status=&limit=&offset=` | 邮件持久化队列分页列表，返回 `{ items, total }`；`status` 支持 `pending` / `sent` / `dropped`，空为全部 |
+| `POST` | `/admin/mail/outbox/{id}/retry` | 手动重试 `dropped`，或尚未进入租约/退避的 `pending` 邮件（重置为待发送并清空失败历史）；不存在、已发送或正在处理/退避中 `404 MAIL_NOT_FOUND` |
 
 退款链说明：渠道退款失败（`502 REFUND_FAILED`）时订单保持原状态不变，可重试；
 mock 渠道下退款为本地状态变更（无真实资金流）。退款会作废 CDK、拉黑激活码并解绑其全部设备
@@ -233,7 +242,8 @@ mock 渠道下退款为本地状态变更（无真实资金流）。退款会作
 错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION` / `INVALID_DOWNLOAD_SOURCE`（422）、
 `NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）、
 `INVALID_IMAGE_URL`（422 封面/配图地址不合法：须为空或 `/uploads/`、`http(s)://` 前缀且 ≤2048 字符）、
-`UNSUPPORTED_MEDIA_TYPE`（415 上传非图片）、`PAYLOAD_TOO_LARGE`（413 上传超 5MB）。
+`INVALID_FILE`（422 安装包为空）、`UNSUPPORTED_MEDIA_TYPE`（415 上传非图片）、`PAYLOAD_TOO_LARGE`（413 上传超 5MB / 2GB）、
+`MAIL_NOT_FOUND`（404 邮件不存在、已发送、正在发送或处于退避中）。
 
 产品对象新增字段：`coverImageUrl`（封面，空=前台自动生成示意窗口）与 `features[].imageUrl`
 （功能点配图，空=纯文字）；均由 `/admin/media` 上传后随 `POST/PUT /admin/apps` 提交。

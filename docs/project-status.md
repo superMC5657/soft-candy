@@ -28,7 +28,7 @@
 | 产品展示页（免费下载优先）、购买流程 | ✅ 已完成 | 前台五页 + 真实支付闭环（mock 渠道）；2026-08-17 详情页改为免费下载优先（见 2.11） |
 | 虎皮椒支付 + 自动发 CDK | ✅ 代码完成 | 下单/验签/结算/发卡全链路；虎皮椒实现待真实商户号实测 |
 | 管理后台（上架、发卡、订单、退款、版本发布、设备解绑） | ✅ 已完成 | 含 Ed25519 多级密钥与设备绑定管理；2026-08-25 补充产品/订单删除（见 2.17） |
-| 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；OSS 直传上传待做 |
+| 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；安装包上传支持 local / OSS 签名，真实 OSS 联调待凭据 |
 | 邮件送达 CDK | ✅ 代码完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；待真实授权码实测（`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
@@ -376,7 +376,59 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `tracking_events.payload` 非空约束、按空 `appSlug` 聚合受其它用例残留影响、自建产品未 `OnSale` 导致按 slug
   校验返回 `ErrNotFound`——补 `Payload`、改按 `app.Slug` 过滤、产品设 `OnSale: true`；
   `TestQueueDropsAfterMaxAttempts` 与新队列丢弃用例的 `OnDropped` 回写 slice 存在数据竞争（`-race` 检出），加 `sync.Mutex` 保护
-- **未完成**：管理端查看/重放界面（当前仅数据库可查）、真实 SMTP 授权码实测（见 4.2）
+- **未完成**：真实 SMTP 授权码实测（见 4.2）；管理端查看/重放界面已随 2.22 补齐
+
+### 2.22 ✅ 大模型候选清单 A 类落地（2026-08-26）
+
+需求与实施记录见 `.scratch/llm-next-backlog/spec.md`（`.scratch` 写权限受限时实际记录在
+`docs/llm-next-backlog/spec.md`），本轮把可仓库内闭环的 A 类候选全部落地：
+
+- **邮件 outbox 管理后台**：`ListMailOutbox` / `RetryMail` 双实现（Postgres + Memory），
+  `GET /admin/mail/outbox` + `POST /admin/mail/outbox/:id/retry`，管理后台新增「邮件队列」页面；
+  memory 模式也复用 `PersistentQueue` 语义便于本地联调
+- **埋点看板导出/增强**：新增 `GET /admin/analytics/export` CSV 导出
+  （totals/daily/license/version/os/arch/byFeature），看板新增「按架构」「按图片格式」维度，
+  `byFeature` 从 image-viewer `formats` 负载聚合，前端「导出 CSV」按钮
+- **安装包上传**：新增 `internal/storage.Uploader`（`LocalUploader` + 阿里云 OSS REST 签名上传器）、
+  `POST /admin/binaries`、版本发布表单「上传安装包」；无 OSS 凭据时写 `UPLOAD_DIR/binaries` 经 `/uploads` 服务，
+  真实 OSS 联调待 bucket / AccessKey / CDN 域名
+- **生产部署模板**：`scripts/deploy/` 新增 systemd unit、Nginx 反代、install、backup、build-release
+- **CI/smoke**：新增 `scripts/ci-check.ps1`（vet + test + npm build）与 `scripts/smoke-public.ps1`（前台路由 + 公开 API）
+- **领域/架构文档**：新增根 `CONTEXT.md` 术语表与 `docs/adr/0001-0004`
+- **占位信息配置**：支持邮箱/ICP 改为构建期 `VITE_SUPPORT_EMAIL` / `VITE_ICP_NO` 覆盖
+- **验证**：`go test ./...` / `go vet ./...` / `npm run build` 全绿；PG 集成测试代码已补 outbox list/retry 用例
+
+### 2.23 ✅ 邮件 outbox 评审修复（2026-08-26）
+
+- **API 返回字段与前端契约**：`QueuedMail.ID` 补 `json:"id"`，`GET /admin/mail/outbox` 的列表项统一为
+  前端读取的 `item.id`，修复 ID 列空白与重试按钮请求 `/outbox/undefined/retry` 后 422
+- **重试竞态**：`RetryMail` 只能重试 `dropped`，或 `next_at` 尚未进入租约/退避的 `pending`；已认领或
+  退避中的邮件返回 `404 MAIL_NOT_FOUND`，不会把在途邮件重置为立即可认领，避免 worker 在 SMTP 发送期间
+  对同一封邮件重复投递
+- **测试**：API raw JSON 断言 `id` 且无大写 `ID`；Memory / PG 集成测试新增「租约内手动重试拒绝且
+  不再被认领」回归用例
+- **文档同步**：`docs/api.md`、`docs/adr/0002-persistent-mail-outbox.md`、
+  `docs/llm-next-backlog/spec.md`（`.scratch/mail-persistent-queue/spec.md` 写权限受限时沿用
+  2.22 的记录位置）
+
+### 2.24 ✅ uncommit 改动评审修复（2026-08-26）
+
+对 uncommit 改动（2.22 的埋点看板导出、安装包上传等）跑评审，修复全部 3 个发现（P2×2 / P3×1）：
+
+- **本地安装包上传返回相对 URL（P2）**：`LocalUploader` 默认只返回 `/uploads/binaries/...` 相对路径，
+  桌面客户端无法解析为可下载地址。`LocalUploader` 新增 `BaseURL` 字段并由 `NewUploader` 注入
+  `SiteBaseURL`，`POST /admin/binaries` 现在返回绝对 URL（如 `https://example.com/uploads/binaries/xxx.exe`），
+  `GET /apps/{slug}/latest` 下发的 downloadUrl 可直接在系统浏览器打开
+- **Postgres byFeature 聚合 int64 溢出（P2）**：`formats` 计数来自客户端，
+  原 `SUM(f.value::bigint)` 对接近 int64 上限的值求和会溢出、超长数字字符串直接 cast 报错，
+  导致 `/admin/analytics/summary` 与 `/export` 返回 500。聚合改为：正则限 9 位数字（单值 ≤ 10 亿，
+  cast 必然安全）+ `LEAST(SUM(...), 9223372036854775807)` 钳制总和，恶意负载不再打挂看板
+- **CSV 导出公式注入（P3）**：客户端可控的 licenseStatus / version / os / arch / formats 键
+  原样写入 CSV，`=HYPERLINK(...)` 等会在 Excel/LibreOffice 中被当公式执行。
+  新增 `csvSafe` 对以 `= + - @ tab CR` 开头的单元格加单引号前缀
+- **验证**：新增回归用例 `TestLocalUploaderAbsoluteURLWithBaseURL`（storage）、`TestCSVSafe` 与
+  `TestAdminAnalyticsExportSanitizesCells`（api）、`TestPGTrackingSummaryClampsFeatureCounts`（PG 集成）；
+  `go test ./...`、`go vet ./...` 全绿
 
 ## 3. 当前本地运行方式
 
@@ -448,8 +500,8 @@ go build -o .dev/backend.exe .
 |---|---|
 | 虎皮椒商户号 | 下单参数、回调验签、退款接口均按公开文档编写，须小额订单实测后切换 `PAYMENT_PROVIDER=hupijiao` |
 | QQ 邮箱 SMTP | 配置 `SMTP_USER`/`SMTP_PASS`（授权码，非登录密码）切 `MAIL_PROVIDER=smtp`；实测用 `go run ./scripts/mailtest <收件邮箱>` 一条命令验证送达与垃圾箱率；实现含 10s 超时与 RFC 2047 中文主题编码 |
-| OSS + CDN 直传 | 共识要求管理后台直传安装包、数据库只存元信息；已支持 OSS+CDN 下载地址，直传上传能力未实现（封面/功能配图已走本地 `/uploads`，见 2.10） |
-| 占位信息替换 | 支持邮箱（现 `support@example.com`）、ICP 备案号、产品真实截图（现为 CSS 模拟窗口）与真实下载地址 |
+| OSS + CDN 直传 | 安装包上传已支持 local / OSS REST 签名并接入后台表单（见 2.22）；真实 bucket / AccessKey / CDN 域名实测待人工提供 |
+| 占位信息替换 | 支持邮箱/ICP 已改为构建期 `VITE_SUPPORT_EMAIL` / `VITE_ICP_NO` 覆盖（见 `web/src/config.js`）；真实邮箱、备案号、截图与下载地址仍待人工提供 |
 
 ### 4.3 真实产品
 
@@ -489,6 +541,12 @@ go build -o .dev/backend.exe .
 | 7 天无理由退货 | 虚拟商品，人工特殊退款已覆盖 |
 | 商店桌面客户端（wails 打包前台） | 架构预留，不进 MVP |
 | 代码签名 | 证书采购后，消除 SmartScreen 警告 |
+
+### 4.8 大模型下一步候选清单（2026-08-26 A 类已落地）
+
+仓库内可直接闭环的 A 类候选已全部落地（见 2.22），明细与验收口径见
+`docs/llm-next-backlog/spec.md`。剩余任务为真实支付/SMTP/OSS/域名联调与 image-viewer M5 发布，
+均需人工提供凭据或单独授权。
 
 ## 5. 仓库结构
 
