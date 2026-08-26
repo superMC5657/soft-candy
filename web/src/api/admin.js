@@ -68,6 +68,18 @@ export async function uploadImage(file) {
   return handleResponse(res, '上传失败')
 }
 
+// 安装包上传（multipart，返回 { url }；local 返回 /uploads/binaries/...，OSS 返回 CDN/公开 URL）
+export async function uploadBinary(file) {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await fetch('/api/v1/admin/binaries', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+    body: form
+  })
+  return handleResponse(res, '上传失败')
+}
+
 // 订单
 export function listOrders({ status = '', email = '', limit = 20, offset = 0 } = {}) {
   const qs = new URLSearchParams({ status, email, limit: String(limit), offset: String(offset) })

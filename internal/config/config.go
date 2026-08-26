@@ -16,6 +16,14 @@ type Config struct {
 
 	UploadDir string // 管理端上传图片的本地目录，经 /uploads 静态服务；数据库只存 URL
 
+	// 安装包存储：local（默认，写 UPLOAD_DIR 并经 /uploads 服务）或 oss（阿里云 OSS 直传）。
+	StorageDriver          string
+	StorageOSSBucket       string
+	StorageOSSEndpoint     string
+	StorageOSSAccessKeyID  string
+	StorageOSSAccessSecret string
+	StorageOSSCDNBaseURL   string
+
 	PaymentProvider   string // mock | hupijiao
 	HupijiaoAppID     string
 	HupijiaoSecret    string
@@ -49,6 +57,13 @@ func Load() *Config {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 
 		UploadDir: env("UPLOAD_DIR", "uploads"),
+
+		StorageDriver:          env("STORAGE_DRIVER", "local"),
+		StorageOSSBucket:       os.Getenv("STORAGE_OSS_BUCKET"),
+		StorageOSSEndpoint:     env("STORAGE_OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com"),
+		StorageOSSAccessKeyID:  os.Getenv("STORAGE_OSS_ACCESS_KEY_ID"),
+		StorageOSSAccessSecret: os.Getenv("STORAGE_OSS_ACCESS_KEY_SECRET"),
+		StorageOSSCDNBaseURL:   os.Getenv("STORAGE_OSS_CDN_BASE_URL"),
 
 		PaymentProvider:   env("PAYMENT_PROVIDER", "mock"),
 		HupijiaoAppID:     os.Getenv("HUPIJIAO_APPID"),

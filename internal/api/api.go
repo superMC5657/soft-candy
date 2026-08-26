@@ -22,6 +22,7 @@ import (
 	"soft-candy/internal/config"
 	"soft-candy/internal/mail"
 	"soft-candy/internal/pay"
+	"soft-candy/internal/storage"
 	"soft-candy/internal/store"
 )
 
@@ -34,6 +35,7 @@ type Server struct {
 	Mail      mail.Sender
 	Auth      *auth.Authenticator // 管理后台认证器（nil 时管理端不可用）
 	Analytics *analytics.Registry // 埋点组件注册表（nil 时默认为日志组件）
+	Storage   storage.Uploader    // 安装包上传存储（local / oss）
 	ipLimiter *ipLimiter
 	// analyticsLimiter 是埋点上报限流器（按 产品+IP 维度）；nil 时关闭限流
 	analyticsLimiter *ipLimiter
@@ -50,6 +52,7 @@ func NewServer(cfg *config.Config, st store.Store, provider pay.Provider, sender
 		Pay:              provider,
 		Mail:             sender,
 		Analytics:        analytics.NewRegistry(nil),
+		Storage:          storage.NewUploader(cfg),
 		ipLimiter:        NewIPLimiter(10*time.Minute, 10),
 		analyticsLimiter: NewIPLimiter(time.Minute, analyticsRateLimitPerMin),
 	}

@@ -31,6 +31,7 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 		authed := admin.Group("", s.adminAuth)
 		{
 			authed.POST("/media", s.adminUploadMedia)
+			authed.POST("/binaries", s.adminUploadBinary)
 			authed.GET("/apps", s.adminListApps)
 			authed.POST("/apps", s.adminCreateApp)
 			authed.PUT("/apps/:slug", s.adminUpdateApp)

@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
-import { listApps, listVersions, publishVersion, deleteVersion } from '../../api/admin'
+import { listApps, listVersions, publishVersion, deleteVersion, uploadBinary } from '../../api/admin'
 
 const apps = ref([])
 const slug = ref('')
@@ -18,6 +18,7 @@ const form = reactive({
   forceUpdate: false
 })
 const saving = ref(false)
+const uploadingBinary = ref(false)
 const formError = ref('')
 
 async function loadApps() {
@@ -68,6 +69,24 @@ function fmtTime(iso) {
 
 function sourceLabel(sourceType) {
   return sourceType === 'github' ? 'GitHub' : 'OSS+CDN'
+}
+
+async function uploadInstaller(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  uploadingBinary.value = true
+  formError.value = ''
+  try {
+    const data = await uploadBinary(file)
+    form.downloadUrl = data.url
+    form.sourceType = 'oss_cdn'
+    show(`已上传安装包：${file.name}`)
+  } catch (e) {
+    formError.value = e.message ?? '上传失败'
+  } finally {
+    uploadingBinary.value = false
+    event.target.value = ''
+  }
 }
 
 const deleting = ref(false)
@@ -143,6 +162,18 @@ onMounted(() => {
             :placeholder="form.sourceType === 'github' ? 'https://github.com/…/releases/download/…' : 'https://cdn…/setup.exe'"
             required
           />
+        </label>
+        <label>
+          <span>上传安装包</span>
+          <div class="upload-row">
+            <input
+              type="file"
+              accept=".exe,.zip,application/octet-stream"
+              :disabled="uploadingBinary"
+              @change="uploadInstaller"
+            />
+            <span v-if="uploadingBinary" class="upload-hint">上传中…</span>
+          </div>
         </label>
         <label>
           <span>更新说明</span>
@@ -299,6 +330,17 @@ textarea:focus {
   align-items: center;
   gap: 8px;
   font-size: 14px;
+}
+
+.upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.upload-hint {
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 .form-error {
