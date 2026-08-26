@@ -2,10 +2,7 @@ package storage
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"io"
-	"strings"
 
 	"soft-candy/internal/config"
 )
@@ -28,17 +25,4 @@ func NewUploader(cfg *config.Config) Uploader {
 		}
 	}
 	return &LocalUploader{Dir: cfg.UploadDir, URLPrefix: "/uploads", BaseURL: cfg.SiteBaseURL}
-}
-
-// RandomName 生成随机文件名并保留原扩展名；换文件即换名，静态资源可安全长缓存。
-func RandomName(ext string) string {
-	buf := make([]byte, 16)
-	_, _ = rand.Read(buf)
-	if ext == "" {
-		ext = ".bin"
-	}
-	if !strings.HasPrefix(ext, ".") || strings.ContainsAny(ext, `/\`) || len(ext) > 10 {
-		ext = ".bin"
-	}
-	return hex.EncodeToString(buf) + ext
 }

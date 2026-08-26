@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 
 	"github.com/gin-gonic/gin"
-
-	"soft-candy/internal/storage"
 )
 
 // maxBinaryBytes 是安装包上传上限（2GB，覆盖当前 Windows 安装包）。
@@ -51,7 +49,12 @@ func (s *Server) adminUploadBinary(c *gin.Context) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	name := storage.RandomName(filepath.Ext(filepath.Base(fileHeader.Filename)))
+	// 保留用户上传的原始文件名（不做随机重命名），仅剥离路径成分避免目录穿越。
+	name := filepath.Base(filepath.FromSlash(fileHeader.Filename))
+	if name == "" || name == "." || name == ".." {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_FILE", "文件名无效")
+		return
+	}
 	url, err := s.Storage.Upload(c.Request.Context(), name, contentType, fileHeader.Size, io.Reader(f))
 	if err != nil {
 		s.serverError(c, err)

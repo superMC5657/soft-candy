@@ -18,6 +18,9 @@
 - 管理后台版本发布表单支持下载源选择
 - 公开 `GET /api/v1/apps/{slug}/latest` 返回 `sourceType` + `downloadUrl`
 - e2e 与单元测试覆盖两种下载源
+- **上传安装包保留原始文件名（2026-08-25）**：上传接口不再用随机名（去除 hash/重命名逻辑），
+  直接以用户上传的原始文件名落盘（本地 `uploads/binaries/` 与 OSS `binaries/` 保持一致），
+  仅剥离路径成分防止目录穿越；删除 `storage.RandomName` 死代码
 - **GitHub Release 下载源隐藏上传安装包（2026-08-25）**：下载源选择「GitHub Release」时，
   管理后台发布表单不再显示「上传安装包」上传控件（上传只属于 `oss_cdn` 场景），避免误传安装包到
   错误存储

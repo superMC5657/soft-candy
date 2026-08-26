@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -68,8 +67,8 @@ func TestAdminUploadBinaryLocal(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode upload: %v", err)
 	}
-	if out.URL == "" || !strings.HasPrefix(out.URL, "http://example.com/uploads/binaries/") {
-		t.Fatalf("URL = %q, want http://example.com/uploads/binaries/...（绝对 URL）", out.URL)
+	if out.URL == "" || out.URL != "http://example.com/uploads/binaries/setup.exe" {
+		t.Fatalf("URL = %q, want http://example.com/uploads/binaries/setup.exe（保留原始上传文件名）", out.URL)
 	}
 	diskPath := filepath.Join(dir, filepath.FromSlash(out.URL[len("http://example.com/uploads/"):]))
 	data, err := os.ReadFile(diskPath)
