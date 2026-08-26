@@ -46,9 +46,15 @@ func main() {
 		log.Fatalf("支付渠道初始化失败: %v", err)
 	}
 	mailSender := initMailSender(cfg)
-	// 异步发信队列：Send 只入队立即返回，worker 串行发送 + 失败指数退避重试，
-	// 支付回调/补发/退款不再被 SMTP 阻塞；关停时先 drain 队列。
-	mailSender = mail.NewQueue(mailSender, mail.QueueConfig{})
+	// 异步发信队列：Send 只入队立即返回，worker 发送 + 失败指数退避重试，
+	// 支付回调/补发/退款不再被 SMTP 阻塞。
+	// postgres 模式走持久化队列（先落库 mail_outbox，进程重启不丢未发邮件）；
+	// memory 模式走内存队列（本地联调，持久化无意义）。
+	if ps, ok := st.(*store.PostgresStore); ok {
+		mailSender = mail.NewPersistentQueue(mailSender, ps, mail.QueueConfig{})
+	} else {
+		mailSender = mail.NewQueue(mailSender, mail.QueueConfig{})
+	}
 
 	log.Printf("启动配置: store=%s payment=%s mail=%s", cfg.StoreDriver, payProvider.Name(), mailSender.Name())
 
@@ -104,7 +110,10 @@ func main() {
 	// 等待邮件队列把已入队的邮件发完（独立 5s 预算，避免被 HTTP 关停耗尽；超时丢弃剩余）
 	queueCtx, queueCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer queueCancel()
-	if q, ok := mailSender.(*mail.Queue); ok {
+	switch q := mailSender.(type) {
+	case *mail.Queue:
+		q.Close(queueCtx)
+	case *mail.PersistentQueue:
 		q.Close(queueCtx)
 	}
 }

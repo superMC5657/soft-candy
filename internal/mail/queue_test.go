@@ -100,11 +100,14 @@ func TestQueueRetriesThenSucceeds(t *testing.T) {
 // TestQueueDropsAfterMaxAttempts 验证超限丢弃：一直失败时只尝试 MaxAttempts 次。
 func TestQueueDropsAfterMaxAttempts(t *testing.T) {
 	f := &fakeSender{failures: 1 << 30}
+	var mu sync.Mutex
 	var dropped []string
 	cfg := fastQueueConfig()
 	cfg.MaxAttempts = 3
 	cfg.OnDropped = func(to, subject string, err error) {
+		mu.Lock()
 		dropped = append(dropped, to)
+		mu.Unlock()
 	}
 	q := NewQueue(f, cfg)
 	defer q.Close(context.Background())
@@ -112,7 +115,11 @@ func TestQueueDropsAfterMaxAttempts(t *testing.T) {
 	if err := q.Send(context.Background(), "c@example.com", "丢弃", "正文"); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	waitFor(t, func() bool { return len(dropped) == 1 })
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(dropped) == 1
+	})
 	if f.count() != 3 {
 		t.Errorf("尝试次数 = %d, want 3（MaxAttempts）", f.count())
 	}

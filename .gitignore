@@ -9,6 +9,7 @@
 .claude
 .zcode/
 .codegraph/
+.omo/
 
 # ---- 一键脚本运行时产物（日志与 PID、编译的二进制）----
 .dev/

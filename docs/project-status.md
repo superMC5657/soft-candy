@@ -246,7 +246,7 @@
   未配置时打印指引；`.env.example` 补 SMTP_PASS 注释（授权码 ≠ 登录密码）
 - **QUIT 语义修正（2026-08-22，随 2.13 code review）**：DATA 被服务端接受后 QUIT 失败不再报错，
   避免把已送达邮件表现为发送失败导致支付回调重试重复发信；新增「DATA 接受后直接断开」测试覆盖
-- 未完成：真实授权码实测（需用户侧 QQ 邮箱授权码，见 4.2）；失败重试的**持久化**队列（内存异步队列已完成，见 2.19）
+- 未完成：真实授权码实测（需用户侧 QQ 邮箱授权码，见 4.2）；失败重试的持久化队列已于 2026-08-26 完成（见 2.21）
 
 ### 2.15 ✅ 补写根目录 README（2026-08-23）
 
@@ -321,8 +321,9 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   后台 worker 串行发送，失败按指数退避重试（1s→2s→4s…，上限 5 分钟，最多 5 次）后丢弃并记日志；
   `main.go` 统一接入（`console` / `smtp` 均生效），支付回调、补发、退款邮件不再被 SMTP 阻塞；
   优雅关停时先 drain 队列再退出（独立 5s 预算，超时丢弃剩余；评审修复见 2.20）。
-  **边界**：队列在内存中，进程退出时未发完的邮件丢失——邮件只是辅助送达通道（页面展示为主），可接受；
-  持久化队列留作后续演进
+  **边界**：postgres 模式已改用持久化队列（Send 先落库 `mail_outbox`，进程退出/崩溃不丢未发邮件，见 2.21）；
+  memory 模式仍走内存队列（本地联调，持久化无意义）。邮件只是辅助送达通道（页面展示为主），
+  即使落库后仍依赖 worker 最终送达。
 - **埋点鉴权**：`apps.analytics_token` 列（幂等迁移）+ Store `SetAnalyticsToken`（双实现）；
   管理后台产品列表新增「埋点 Token」按钮，`POST /admin/apps/{slug}/analytics-token` 生成 32 字节随机
   hex（旧 token 立即失效），弹窗展示供复制到客户端；产品配置 token 后上报必须携带
@@ -351,6 +352,31 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `TestQueueRetryDuringCloseDropsWithoutPanic`（稳定复现关闭期间失败重试）与
   `TestQueueConcurrentSendAndCloseDoesNotPanic`（Send 与 Close 并发窗口）；
   `go test ./...`、`go vet ./...` 全绿
+
+### 2.21 ✅ 邮件持久化队列（outbox，2026-08-26）
+
+把邮件异步队列从内存升级为数据库持久化：postgres 模式下 `Send` 先落库，进程重启/崩溃不丢未发邮件，
+邮件状态与重试历史可查。需求与验收记录见 `.scratch/mail-persistent-queue/spec.md`。
+
+- **数据表**：`sql/schema.sql` 新增 `mail_outbox`（`to_addr` / `subject` / `body` / `attempts` /
+  `status` / `next_at` / `last_error` / `sent_at`），索引 `(status, next_at)`；状态机 `pending → sent / dropped`
+- **抽象**：`internal/mail/outbox.go` 定义 `mail.Outbox` 接口（`Enqueue` / `ClaimDue` / `MarkSent` /
+  `MarkFailed`）+ `QueuedMail`；`internal/store/postgres_outbox.go` 用 `FOR UPDATE SKIP LOCKED` 原子认领
+  并把 `next_at` 推进为租约——多 worker 不重复发、崩溃后租约到期可被重新认领，既不丢也不卡死
+- **队列**：`internal/mail/persistent.go` 新增 `PersistentQueue`（实现 `Sender`）：`Send` 先 `Enqueue`
+  落库立即返回并非阻塞唤醒 worker，后台周期性 `ClaimDue` → 发送 → `MarkSent` / `MarkFailed`（指数退避重试，
+  超限置 `dropped` 并回调 `OnDropped`）；`Close` 停止接收、等待 worker 退出，未发邮件留库下次续发；
+  退避/丢弃参数复用 `QueueConfig`（新增 `Lease` 默认 1 分钟、`PollInterval` 默认 1 秒，仅持久化队列使用）
+- **装配**：`main.go` postgres 模式用 `NewPersistentQueue`（`PostgresStore` 作为 Outbox），
+  memory 模式沿用内存 `NewQueue`；优雅关停 switch 处理两种队列
+- **测试**：`internal/mail/persistent_test.go`（内存 Outbox 驱动送达/退避重试成功/超限丢弃/关闭拒收/
+  重启续发）；`internal/store/postgres_outbox_test.go`（PG 集成：落库→认领→置 sent、租约防重复认领、
+  失败退避与 dropped 终态）；`go test -race ./internal/mail/`、`go vet ./...`、PG 集成测试全绿
+- **顺带修复既有缺陷**：`TestPGTrackingSummaryWindowStartsAtLocalDay` 漏设 `Payload` 触发
+  `tracking_events.payload` 非空约束、按空 `appSlug` 聚合受其它用例残留影响、自建产品未 `OnSale` 导致按 slug
+  校验返回 `ErrNotFound`——补 `Payload`、改按 `app.Slug` 过滤、产品设 `OnSale: true`；
+  `TestQueueDropsAfterMaxAttempts` 与新队列丢弃用例的 `OnDropped` 回写 slice 存在数据竞争（`-race` 检出），加 `sync.Mutex` 保护
+- **未完成**：管理端查看/重放界面（当前仅数据库可查）、真实 SMTP 授权码实测（见 4.2）
 
 ## 3. 当前本地运行方式
 

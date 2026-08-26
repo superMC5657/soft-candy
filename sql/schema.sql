@@ -128,3 +128,20 @@ CREATE TABLE IF NOT EXISTS tracking_events (
 
 CREATE INDEX IF NOT EXISTS idx_tracking_events_app_received ON tracking_events(app_id, received_at);
 CREATE INDEX IF NOT EXISTS idx_tracking_events_device ON tracking_events(device_id);
+
+-- 邮件异步发送持久化队列（outbox）。支付回调/补发/退款等路径 Send 先落库立即返回，
+-- 后台 worker 领取发送、失败退避重试；进程重启/崩溃不丢未发邮件（区别于早期内存队列）。
+CREATE TABLE IF NOT EXISTS mail_outbox (
+    id         BIGSERIAL PRIMARY KEY,
+    to_addr    TEXT NOT NULL,
+    subject    TEXT NOT NULL DEFAULT '',
+    body       TEXT NOT NULL DEFAULT '',
+    attempts   INT NOT NULL DEFAULT 0,
+    status     TEXT NOT NULL DEFAULT 'pending', -- pending | sent | dropped
+    next_at    TIMESTAMPTZ NOT NULL DEFAULT now(), -- 最早可发送时间（认领租约 + 失败退避）
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_at    TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_mail_outbox_pending ON mail_outbox(status, next_at);

@@ -20,6 +20,10 @@ type QueueConfig struct {
 	RetryBase   time.Duration                       // 首次失败退避时长，默认 1s，之后每次翻倍
 	RetryMax    time.Duration                       // 退避时长上限，默认 5 分钟
 	OnDropped   func(to, subject string, err error) // 超限丢弃回调，默认记日志
+
+	// 以下字段仅 PersistentQueue（落库队列）使用，内存 Queue 忽略：
+	Lease        time.Duration // 认领租约时长，默认 1 分钟（防多 worker / 崩溃后重复发送）
+	PollInterval time.Duration // worker 轮询间隔，默认 1 秒
 }
 
 // Queue 是异步发信队列：包装底层 Sender，Send 只负责入队并立即返回，

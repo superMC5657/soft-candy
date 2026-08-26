@@ -608,7 +608,7 @@ func TestPGTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
 	s := pg(t)
 	ctx := context.Background()
 
-	app := &App{Slug: "pg-window", Name: "PG 窗口测试", Category: "测试", Price: 1}
+	app := &App{Slug: "pg-window", Name: "PG 窗口测试", Category: "测试", Price: 1, OnSale: true}
 	if err := s.CreateApp(ctx, app); err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
@@ -617,9 +617,11 @@ func TestPGTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
 	now := time.Now()
 	events := []TrackingEvent{
 		{AppID: app.ID, EventType: "session", DeviceID: "window-device", LicenseStatus: "pro",
-			Version: "0.5.0", OS: "Windows", EventAt: now.AddDate(0, 0, -1), ReceivedAt: now.AddDate(0, 0, -1)},
+			Version: "0.5.0", OS: "Windows", EventAt: now.AddDate(0, 0, -1), ReceivedAt: now.AddDate(0, 0, -1),
+			Payload: []byte("{}")},
 		{AppID: app.ID, EventType: "session", DeviceID: "window-device", LicenseStatus: "pro",
-			Version: "0.5.0", OS: "Windows", EventAt: now, ReceivedAt: now},
+			Version: "0.5.0", OS: "Windows", EventAt: now, ReceivedAt: now,
+			Payload: []byte("{}")},
 	}
 	for i := range events {
 		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
@@ -627,7 +629,7 @@ func TestPGTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
 		}
 	}
 
-	sum, err := s.TrackingSummary(ctx, "", 1)
+	sum, err := s.TrackingSummary(ctx, app.Slug, 1)
 	if err != nil {
 		t.Fatalf("TrackingSummary: %v", err)
 	}
