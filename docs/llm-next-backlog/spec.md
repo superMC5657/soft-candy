@@ -128,3 +128,15 @@
 - 验证：新增 `TestLocalUploaderAbsoluteURLWithBaseURL`、`TestCSVSafe`、
   `TestAdminAnalyticsExportSanitizesCells`、`TestPGTrackingSummaryClampsFeatureCounts` 回归用例，
   `go test ./...` 与 PG 集成测试全绿。
+
+### 发布脚本与 analytics 聚合回归修复（2026-08-26）✅
+
+继续对 release/analytics 代码做评审后修复：
+
+- `scripts/deploy/build-release.ps1` 的仓库根路径由 `scripts` 上移两级，发布脚本从根目录执行
+  `web` 构建与 Go build。
+- `TrackingSummary` 的 `byFeature` 查询增加
+  `jsonb_typeof(te.payload -> 'formats') = 'object'`，不再因合法 `"formats": null` 返回 500。
+- Memory `featureCounts` 改为按原始 JSON 值解析，只累加 1..9 位十进制数字（含数字字符串），
+  累加时钳制到 `MaxInt64`，与 Postgres 语义一致。
+- 新增 Memory 聚合与钳制回归测试，并扩展 PG 集成测试覆盖 null 与数字字符串。

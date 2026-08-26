@@ -198,3 +198,70 @@ func TestMemoryFeatureDistribution(t *testing.T) {
 		t.Errorf("ByFeature = %+v, want jpg=3, png=1", sum.ByFeature)
 	}
 }
+
+func TestMemoryFeatureDistributionCoercesMalformedValues(t *testing.T) {
+	now := time.Now()
+	events := []TrackingEvent{
+		{AppID: 1, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now,
+			Payload: []byte(`{"formats":{"jpg":"2","png":5,"bad":9999999999999999999,"negative":"-1","decimal":"2.5","nested":{},"null":null}}`)},
+		{AppID: 1, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now,
+			Payload: []byte(`{"formats":null}`)},
+		{AppID: 1, EventType: "session", DeviceID: "dev-c", LicenseStatus: "free",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now,
+			Payload: []byte(`{"formats":{"jpg":1,"png":"3"}}`)},
+	}
+
+	got := map[string]int64{}
+	for _, c := range featureCounts(events, 0, now.Add(-time.Hour)) {
+		got[c.Key] = c.Count
+	}
+	if got["jpg"] != 3 || got["png"] != 8 {
+		t.Fatalf("ByFeature = %+v, want jpg=3, png=8", got)
+	}
+	for _, key := range []string{"bad", "negative", "decimal", "nested", "null"} {
+		if got[key] != 0 {
+			t.Errorf("ByFeature[%s] = %d, want 0", key, got[key])
+		}
+	}
+}
+
+func TestFeatureFormatValueMirrorsPostgresCoercion(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want int64
+		ok   bool
+	}{
+		{name: "plain number", raw: `5`, want: 5, ok: true},
+		{name: "numeric string", raw: `"5"`, want: 5, ok: true},
+		{name: "nine digit number", raw: `999999999`, want: 999999999, ok: true},
+		{name: "too many digits", raw: `9999999999999999999`, want: 0, ok: false},
+		{name: "too many digit string", raw: `"9999999999999999999"`, want: 0, ok: false},
+		{name: "negative", raw: `-1`, want: 0, ok: false},
+		{name: "decimal", raw: `2.5`, want: 0, ok: false},
+		{name: "boolean", raw: `true`, want: 0, ok: false},
+		{name: "null", raw: `null`, want: 0, ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := featureFormatValue([]byte(tt.raw))
+			if got != tt.want || ok != tt.ok {
+				t.Fatalf("featureFormatValue(%s) = (%d, %v), want (%d, %v)", tt.raw, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+func TestAddFeatureCountClampsAtMaxInt64(t *testing.T) {
+	if got := addFeatureCount(10, 5); got != 15 {
+		t.Fatalf("addFeatureCount(10, 5) = %d, want 15", got)
+	}
+	if got := addFeatureCount(maxInt64-5, 10); got != maxInt64 {
+		t.Fatalf("addFeatureCount(maxInt64-5, 10) = %d, want %d", got, maxInt64)
+	}
+	if got := addFeatureCount(maxInt64, 1); got != maxInt64 {
+		t.Fatalf("addFeatureCount(maxInt64, 1) = %d, want %d", got, maxInt64)
+	}
+}

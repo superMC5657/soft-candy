@@ -670,6 +670,12 @@ func TestPGTrackingSummaryClampsFeatureCounts(t *testing.T) {
 		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
 			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
 			Payload: []byte(`{"formats":{"evil":9223372036854775807,"ok":3}}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
+			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
+			Payload: []byte(`{"formats":null}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
+			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
+			Payload: []byte(`{"formats":{"jpg":"2","ok":4}}`)},
 	}
 	for i := range events {
 		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
@@ -686,10 +692,13 @@ func TestPGTrackingSummaryClampsFeatureCounts(t *testing.T) {
 		got[c.Key] = c.Count
 	}
 	// 19 位超限值被钳为 0（原实现 SUM 溢出或 cast 报错），合法小值正常累加
-	if got["ok"] != 8 {
-		t.Errorf("ByFeature[ok] = %d, want 8（合法计数应正常累加）", got["ok"])
+	if got["ok"] != 12 {
+		t.Errorf("ByFeature[ok] = %d, want 12（合法计数应正常累加）", got["ok"])
 	}
 	if got["evil"] != 0 || got["huge19"] != 0 {
 		t.Errorf("ByFeature = %+v, want evil/huge19 均钳为 0", sum.ByFeature)
+	}
+	if got["jpg"] != 2 {
+		t.Errorf("ByFeature[jpg] = %d, want 2（数字字符串应按 Postgres 规则累加）", got["jpg"])
 	}
 }

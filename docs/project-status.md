@@ -429,6 +429,23 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 - **验证**：新增回归用例 `TestLocalUploaderAbsoluteURLWithBaseURL`（storage）、`TestCSVSafe` 与
   `TestAdminAnalyticsExportSanitizesCells`（api）、`TestPGTrackingSummaryClampsFeatureCounts`（PG 集成）；
   `go test ./...`、`go vet ./...` 全绿
+### 2.25 ✅ 发布脚本与 analytics 聚合回归修复（2026-08-26）
+
+对上一轮 release/analytics 改动继续评审后修复 3 个缺陷（P2×2 / P3×1）：
+
+- **发布脚本根路径过浅（P2）**：`scripts/deploy/build-release.ps1` 原来只 `Split-Path` 到
+  `scripts`，导致 `web` 与 Go module 都从错误目录执行；改为上移两级到仓库根，脚本已实际跑通。
+- **`formats: null` 导致看板 500（P2）**：`byFeature` 查询仅判断字段存在，未排除 JSON null；
+  合法 image-viewer 负载可能带 `"formats": null`，使 `/admin/analytics/summary` 与
+  `/admin/analytics/export` 同时失败。谓词增加
+  `jsonb_typeof(te.payload -> 'formats') = 'object'`，并扩展 PG 集成测试覆盖。
+- **Memory featureCounts 聚合语义不一致（P3）**：原实现解码为 `map[string]int`，数字字符串或
+  超 int64 值会让整条事件被跳过，重复求和还可能溢出。现改为按原始 JSON 值处理，只累加与
+  Postgres 相同的 1..9 位十进制数字（含数字字符串），并在累加时钳制到 `MaxInt64`。
+- **验证**：新增 `TestMemoryFeatureDistributionCoercesMalformedValues`、
+  `TestFeatureFormatValueMirrorsPostgresCoercion`、`TestAddFeatureCountClampsAtMaxInt64`；
+  扩展 `TestPGTrackingSummaryClampsFeatureCounts` 覆盖 null 与数字字符串。
+  `go test ./...`、`go vet ./...`、`scripts/deploy/build-release.ps1` 均通过。
 
 ## 3. 当前本地运行方式
 

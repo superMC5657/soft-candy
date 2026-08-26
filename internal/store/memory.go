@@ -12,6 +12,8 @@ import (
 	"soft-candy/internal/mail"
 )
 
+const maxInt64 = int64(1<<63 - 1)
+
 // MemoryStore 仅用于本地联调（STORE_DRIVER=memory），数据不持久化。
 type MemoryStore struct {
 	mu             sync.Mutex
@@ -837,19 +839,23 @@ func featureCounts(events []TrackingEvent, appID int64, start time.Time) []Count
 			continue
 		}
 		var p struct {
-			Formats map[string]int `json:"formats"`
+			Formats map[string]json.RawMessage `json:"formats"`
 		}
 		if json.Unmarshal(e.Payload, &p) != nil || p.Formats == nil {
 			continue
 		}
-		for key, n := range p.Formats {
+		for key, raw := range p.Formats {
+			n, ok := featureFormatValue(raw)
+			if !ok {
+				continue
+			}
 			if n <= 0 {
 				continue
 			}
 			if key == "" {
 				key = "(unknown)"
 			}
-			counts[key] += int64(n)
+			counts[key] = addFeatureCount(counts[key], n)
 		}
 	}
 	out := make([]CountBy, 0, len(counts))
@@ -862,6 +868,44 @@ func featureCounts(events []TrackingEvent, appID int64, start time.Time) []Count
 		}
 	}
 	return out
+}
+
+// featureFormatValue 将单个 formats JSON 值按 Postgres byFeature 的规则转换：
+// 只接受 1..9 位十进制数字（JSON 数字或 JSON 数字字符串），其余值按 0 处理。
+func featureFormatValue(raw json.RawMessage) (int64, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	text := strings.TrimSpace(string(raw))
+	if len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return 0, false
+		}
+		text = s
+	}
+	if text == "" || len(text) > 9 {
+		return 0, false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// addFeatureCount 与 Postgres 的 LEAST(SUM(...), 9223372036854775807) 一致，
+// 单值合法后总和不溢出 int64。
+func addFeatureCount(current, n int64) int64 {
+	if current > maxInt64-n {
+		return maxInt64
+	}
+	return current + n
 }
 
 // Enqueue 落库一封待发邮件（Memory 联调实现，重启即丢）。
@@ -965,7 +1009,7 @@ func (s *MemoryStore) ListMailOutbox(_ context.Context, status string, limit, of
 }
 
 // RetryMail 手动重试邮件：dropped 随时可重试；pending 仅在未被 worker 认领
-//（next_at 未进入租约或退避）时允许重试；已发送、不存在或正在处理中返回 ErrNotFound。
+// （next_at 未进入租约或退避）时允许重试；已发送、不存在或正在处理中返回 ErrNotFound。
 func (s *MemoryStore) RetryMail(_ context.Context, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

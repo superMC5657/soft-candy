@@ -954,6 +954,7 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 		JOIN apps a ON a.id = te.app_id
 		CROSS JOIN LATERAL jsonb_each_text(te.payload -> 'formats') AS f(key, value)
 		WHERE `+featureWhere+` AND te.received_at >= $1 AND te.payload ? 'formats'
+		  AND jsonb_typeof(te.payload -> 'formats') = 'object'
 		GROUP BY f.key
 		ORDER BY 2 DESC`, args...)
 	if err != nil {
