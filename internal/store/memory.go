@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -637,6 +638,25 @@ func (s *MemoryStore) ListActivationsByCDK(_ context.Context, cdkID int64) ([]Ac
 		}
 	}
 	return out, nil
+}
+
+func (s *MemoryStore) ListRecentActivations(_ context.Context, appSlug string, limit int) ([]Activation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Activation{}
+	for _, a := range s.activations {
+		m := s.activationWithMeta(a)
+		if m.AppSlug == appSlug {
+			out = append(out, m)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].ActivatedAt.After(out[j].ActivatedAt)
+	})
+	if limit <= 0 || limit > len(out) {
+		limit = len(out)
+	}
+	return out[:limit], nil
 }
 
 func (s *MemoryStore) UnbindActivation(_ context.Context, id int64) error {

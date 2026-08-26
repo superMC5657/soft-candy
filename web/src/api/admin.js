@@ -91,6 +91,7 @@ export const updateLicenseLevel = (id, payload) => request('PUT', `/api/v1/admin
 export const deleteLicenseLevel = (id) => request('DELETE', `/api/v1/admin/license-levels/${id}`)
 export const validateKeyPair = (payload) => request('POST', '/api/v1/admin/license-keypairs/validate', payload)
 export const listActivations = (slug, code) => request('GET', `/api/v1/admin/apps/${slug}/activations?code=${encodeURIComponent(code)}`)
+export const listRecentActivations = (slug, limit = 100) => request('GET', `/api/v1/admin/apps/${slug}/recent-activations?limit=${encodeURIComponent(limit)}`)
 export const unbindActivation = (slug, id) => request('POST', `/api/v1/admin/apps/${slug}/activations/${id}/unbind`)
 
 // 埋点看板

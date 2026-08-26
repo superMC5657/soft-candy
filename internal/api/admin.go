@@ -54,6 +54,7 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			authed.DELETE("/license-levels/:id", s.adminDeleteLicenseLevel)
 			authed.POST("/license-keypairs/validate", s.adminValidateKeyPair)
 			authed.GET("/apps/:slug/activations", s.adminListActivations)
+			authed.GET("/apps/:slug/recent-activations", s.adminListRecentActivations)
 			authed.POST("/apps/:slug/activations/:id/unbind", s.adminUnbindActivation)
 
 			// 埋点看板（设计见 docs/tracking-design.md）

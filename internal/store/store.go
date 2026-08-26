@@ -234,6 +234,8 @@ type Store interface {
 	BindDevice(ctx context.Context, cdkID int64, deviceID string) (bool, error)
 	GetActivation(ctx context.Context, cdkID int64, deviceID string) (*Activation, error)
 	ListActivationsByCDK(ctx context.Context, cdkID int64) ([]Activation, error)
+	// ListRecentActivations 返回某应用最近的激活记录（按激活时间倒序，最多 limit 条）。
+	ListRecentActivations(ctx context.Context, appSlug string, limit int) ([]Activation, error)
 	UnbindActivation(ctx context.Context, id int64) error
 	// UnbindDevice 按激活码+设备解绑（客户端 deactivate），不存在返回 ErrNotFound
 	UnbindDevice(ctx context.Context, cdkID int64, deviceID string) error

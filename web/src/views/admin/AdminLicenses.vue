@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   listApps,
   listLicenseLevels,
@@ -9,6 +9,7 @@ import {
   deleteLicenseLevel,
   validateKeyPair,
   listActivations,
+  listRecentActivations,
   unbindActivation
 } from '../../api/admin'
 
@@ -39,6 +40,20 @@ const activationCode = ref('')
 const cdkInfo = ref(null)
 const activations = ref([])
 const activationLoading = ref(false)
+
+// 未查询状态：展示该产品最近激活记录（最多 100 条），前端分页，每页条数可设置
+const recentActivations = ref([])
+const recentLoading = ref(false)
+const page = ref(1)
+const pageSize = ref(20)
+
+const totalPages = computed(() => Math.max(1, Math.ceil(recentActivations.value.length / pageSize.value)))
+const pagedActivations = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return recentActivations.value.slice(start, start + pageSize.value)
+})
+// 查询状态显示查询结果，未查询状态显示最近激活分页结果
+const currentActivations = computed(() => (cdkInfo.value ? activations.value : pagedActivations.value))
 
 async function loadApps() {
   try {
@@ -153,11 +168,34 @@ async function removeLevel(level) {
   }
 }
 
+async function loadRecent() {
+  if (!slug.value) return
+  recentLoading.value = true
+  try {
+    const data = await listRecentActivations(slug.value, 100)
+    recentActivations.value = data.activations || []
+    if (page.value > totalPages.value) page.value = totalPages.value
+  } catch (e) {
+    recentActivations.value = []
+    show(e.message ?? '加载失败', 'err')
+  } finally {
+    recentLoading.value = false
+  }
+}
+
 async function searchActivations() {
-  if (!activationCode.value.trim()) return
+  const code = activationCode.value.trim()
+  if (!code) {
+    // 清空输入后提交 → 回到「最近激活」列表
+    cdkInfo.value = null
+    activations.value = []
+    page.value = 1
+    loadRecent()
+    return
+  }
   activationLoading.value = true
   try {
-    const data = await listActivations(slug.value, activationCode.value.trim())
+    const data = await listActivations(slug.value, code)
     cdkInfo.value = data.cdk
     activations.value = data.activations
   } catch (e) {
@@ -174,7 +212,8 @@ async function doUnbind(item) {
   try {
     await unbindActivation(slug.value, item.id)
     show('已解绑设备')
-    searchActivations()
+    if (cdkInfo.value) searchActivations()
+    else loadRecent()
   } catch (e) {
     show(e.message ?? '解绑失败', 'err')
   }
@@ -187,10 +226,16 @@ function fmtTime(iso) {
 watch(slug, () => {
   editing.value = false
   loadLevels()
+  // 切换产品时回到「最近激活」列表（未查询状态）
+  activationCode.value = ''
+  cdkInfo.value = null
+  activations.value = []
+  page.value = 1
+  loadRecent()
 })
 
 onMounted(() => {
-  loadApps().then(loadLevels)
+  loadApps()
 })
 </script>
 
@@ -298,14 +343,27 @@ onMounted(() => {
     <div class="activation-section">
       <h2>设备绑定</h2>
       <form class="activation-search" @submit.prevent="searchActivations">
-        <input v-model="activationCode" placeholder="输入激活码查询已绑定设备" />
-        <button class="btn btn-primary" type="submit" :disabled="activationLoading">{{ activationLoading ? '查询中…' : '查询' }}</button>
+        <input v-model="activationCode" placeholder="输入激活码查询已绑定设备，留空显示最近激活" />
+        <button class="btn btn-primary" type="submit" :disabled="activationLoading || recentLoading">{{ activationLoading ? '查询中…' : '查询' }}</button>
       </form>
 
       <div v-if="cdkInfo" class="cdk-meta">
         <span>等级：{{ cdkInfo.licenseLevel }}</span>
         <span>已用：{{ cdkInfo.used }} / {{ cdkInfo.maxUses }}</span>
         <span>状态：{{ cdkInfo.revoked ? '已作废' : cdkInfo.orderStatus }}</span>
+      </div>
+
+      <div v-else class="recent-toolbar">
+        <span class="recent-title">最近激活（按时间倒序，最多 100 条）</span>
+        <label class="page-size">
+          每页
+          <select v-model="pageSize" @change="page = 1">
+            <option :value="10">10 条</option>
+            <option :value="20">20 条</option>
+            <option :value="50">50 条</option>
+            <option :value="100">100 条</option>
+          </select>
+        </label>
       </div>
 
       <div class="table-card">
@@ -323,10 +381,10 @@ onMounted(() => {
             <tr v-if="cdkInfo && activations.length === 0">
               <td colspan="5" class="empty">该激活码尚未绑定设备</td>
             </tr>
-            <tr v-if="!cdkInfo">
-              <td colspan="5" class="empty">输入激活码后查询设备绑定</td>
+            <tr v-else-if="!cdkInfo && currentActivations.length === 0">
+              <td colspan="5" class="empty">{{ recentLoading ? '加载中…' : '暂无激活记录' }}</td>
             </tr>
-            <tr v-for="item in activations" :key="item.id">
+            <tr v-for="item in currentActivations" :key="item.id">
               <td class="mono">{{ item.code }}</td>
               <td class="mono device">{{ item.deviceId }}</td>
               <td>{{ fmtTime(item.activatedAt) }}</td>
@@ -335,6 +393,12 @@ onMounted(() => {
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div v-if="!cdkInfo && totalPages > 1" class="pager">
+        <button type="button" class="btn btn-secondary" :disabled="page <= 1" @click="page--">上一页</button>
+        <span class="pager-info">第 {{ page }} / {{ totalPages }} 页 · 共 {{ recentActivations.length }} 条</span>
+        <button type="button" class="btn btn-secondary" :disabled="page >= totalPages" @click="page++">下一页</button>
       </div>
     </div>
   </section>
@@ -638,6 +702,60 @@ tr:last-child td {
   display: flex;
   gap: 20px;
   flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.recent-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.recent-title {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.page-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.page-size select {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid #d2d2d7;
+  border-radius: var(--radius-field);
+  background: var(--bg-primary);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.pager .btn {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+.pager .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pager-info {
   font-size: 13px;
   color: var(--text-secondary);
 }

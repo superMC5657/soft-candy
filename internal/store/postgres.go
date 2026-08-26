@@ -700,6 +700,36 @@ func (s *PostgresStore) ListActivationsByCDK(ctx context.Context, cdkID int64) (
 	return activations, rows.Err()
 }
 
+func (s *PostgresStore) ListRecentActivations(ctx context.Context, appSlug string, limit int) ([]Activation, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT act.id, act.cdk_id, c.code, a.slug, c.license_level, act.device_id,
+		       act.activated_at, act.last_seen_at
+		FROM activations act
+		JOIN cdks c ON c.id = act.cdk_id
+		JOIN apps a ON a.id = c.app_id
+		WHERE a.slug = $1
+		ORDER BY act.activated_at DESC
+		LIMIT $2`, appSlug, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	activations := []Activation{}
+	for rows.Next() {
+		var a Activation
+		if err := rows.Scan(&a.ID, &a.CDKID, &a.Code, &a.AppSlug, &a.LicenseLevel,
+			&a.DeviceID, &a.ActivatedAt, &a.LastSeenAt); err != nil {
+			return nil, err
+		}
+		activations = append(activations, a)
+	}
+	return activations, rows.Err()
+}
+
 func (s *PostgresStore) UnbindActivation(ctx context.Context, id int64) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM activations WHERE id = $1`, id)
 	if err != nil {

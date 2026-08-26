@@ -218,6 +218,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `DELETE` | `/admin/license-levels/{id}` | 删除授权等级 |
 | `POST` | `/admin/license-keypairs/validate` | 校验 `{ publicKey, privateKey }` 是否为匹配的 Ed25519 密钥对 |
 | `GET` | `/admin/apps/{slug}/activations?code=` | 查询激活码的设备绑定与已用次数 |
+| `GET` | `/admin/apps/{slug}/recent-activations?limit=100` | 该应用最近激活记录（按激活时间倒序，默认/上限 100 条，`limit` 1..100），供设备绑定页未查询状态展示 |
 | `POST` | `/admin/apps/{slug}/activations/{id}/unbind` | 人工解绑设备，释放一个可用次数 |
 | `GET` | `/admin/analytics/summary?app=&days=` | 埋点看板聚合（设计见 `docs/tracking-design.md`）：`app` 缺省统计全部应用，`days` 1..365 默认 14；返回 `{ appSlug, days, totals, daily, byLicense, byVersion, byOS }`，字段均为 camelCase：`totals` 为 `{ sessions, activeDevices, paidSessions, freeSessions }`，`daily` 为 `[{ date, sessions }]` 且近 N 天含零值，分组为 `[{ key, count }]` 按计数降序；窗口按本地自然日从今天零点往前 `days-1` 天起算，概览/趋势/分组同口径；app 不存在 `404 APP_NOT_FOUND`） |
 

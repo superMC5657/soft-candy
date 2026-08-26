@@ -280,6 +280,21 @@ func (s *Server) adminListActivations(c *gin.Context) {
 	})
 }
 
+// adminListRecentActivations 返回某应用最近的激活记录（设备绑定页未查询状态展示）。
+// GET /api/v1/admin/apps/:slug/recent-activations?limit=100
+func (s *Server) adminListRecentActivations(c *gin.Context) {
+	limit := 100
+	if v, err := strconv.Atoi(c.DefaultQuery("limit", "100")); err == nil && v > 0 && v <= 100 {
+		limit = v
+	}
+	activations, err := s.Store.ListRecentActivations(c.Request.Context(), c.Param("slug"), limit)
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"activations": activations})
+}
+
 func (s *Server) adminUnbindActivation(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
