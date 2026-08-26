@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -815,5 +816,46 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 	sum.ByLicense = countBy(func(e TrackingEvent) string { return e.LicenseStatus })
 	sum.ByVersion = countBy(func(e TrackingEvent) string { return e.Version })
 	sum.ByOS = countBy(func(e TrackingEvent) string { return e.OS })
+	sum.ByArch = countBy(func(e TrackingEvent) string { return e.Arch })
+	sum.ByFeature = featureCounts(s.trackingEvents, appID, start)
 	return &sum, nil
+}
+
+// featureCounts 从 image-viewer 原始负载的 formats 字段统计功能使用分布；
+// 其它应用未提供该字段时返回空切片，不影响通用聚合。
+func featureCounts(events []TrackingEvent, appID int64, start time.Time) []CountBy {
+	counts := map[string]int64{}
+	for _, e := range events {
+		if appID != 0 && e.AppID != appID {
+			continue
+		}
+		if e.ReceivedAt.Before(start) {
+			continue
+		}
+		var p struct {
+			Formats map[string]int `json:"formats"`
+		}
+		if json.Unmarshal(e.Payload, &p) != nil || p.Formats == nil {
+			continue
+		}
+		for key, n := range p.Formats {
+			if n <= 0 {
+				continue
+			}
+			if key == "" {
+				key = "(unknown)"
+			}
+			counts[key] += int64(n)
+		}
+	}
+	out := make([]CountBy, 0, len(counts))
+	for key, n := range counts {
+		out = append(out, CountBy{Key: key, Count: n})
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].Count > out[j-1].Count; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
 }

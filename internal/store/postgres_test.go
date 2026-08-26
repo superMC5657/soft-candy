@@ -539,9 +539,9 @@ func TestPGTrackingEvents(t *testing.T) {
 
 	now := time.Now()
 	evs := []TrackingEvent{
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-2 * time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":3}`)},
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":5}`)},
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free", Version: "0.4.1", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{"imagesViewed":1}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-2 * time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":3,"formats":{"jpg":3}}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":5,"formats":{"jpg":5,"png":1}}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free", Version: "0.4.1", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{"imagesViewed":1,"formats":{"jpg":1}}`)},
 		{AppID: other.ID, EventType: "session", DeviceID: "dev-c", LicenseStatus: "free", Version: "0.2.0", OS: "macOS", Arch: "arm64", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
 	}
 	for i := range evs {
@@ -575,6 +575,10 @@ func TestPGTrackingEvents(t *testing.T) {
 	}
 	if len(sum.ByOS) != 2 {
 		t.Errorf("ByOS 长度 = %d, want 2", len(sum.ByOS))
+	}
+	if len(sum.ByFeature) != 2 || sum.ByFeature[0].Key != "jpg" || sum.ByFeature[0].Count != 9 ||
+		sum.ByFeature[1].Key != "png" || sum.ByFeature[1].Count != 1 {
+		t.Errorf("ByFeature = %+v, want jpg=9, png=1", sum.ByFeature)
 	}
 
 	// 按应用过滤：sujiya 3 条
@@ -642,5 +646,50 @@ func TestPGTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
 	}
 	if len(sum.ByLicense) != 1 || sum.ByLicense[0].Count != 1 {
 		t.Errorf("ByLicense = %+v, want 仅 pro 1 条会话", sum.ByLicense)
+	}
+}
+
+// TestPGTrackingSummaryClampsFeatureCounts 覆盖 review 修复：客户端可上报超长/超大的
+// formats 计数（如接近 int64 上限），聚合必须被钳制而不是让 SUM(bigint) 扫描 int64 溢出
+// 或超长字符串 cast bigint 报错导致 /admin/analytics/* 返回 500。
+func TestPGTrackingSummaryClampsFeatureCounts(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	app := &App{Slug: "pg-clamp", Name: "PG 钳制测试", Category: "测试", Price: 1, OnSale: true}
+	if err := s.CreateApp(ctx, app); err != nil {
+		t.Fatalf("CreateApp: %v", err)
+	}
+	t.Cleanup(func() { _ = s.DeleteApp(ctx, app.Slug) })
+
+	now := time.Now()
+	events := []TrackingEvent{
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
+			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
+			Payload: []byte(`{"formats":{"evil":9223372036854775807,"huge19":9999999999999999999,"ok":5}}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
+			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
+			Payload: []byte(`{"formats":{"evil":9223372036854775807,"ok":3}}`)},
+	}
+	for i := range events {
+		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+
+	sum, err := s.TrackingSummary(ctx, app.Slug, 14)
+	if err != nil {
+		t.Fatalf("TrackingSummary（超大 formats 计数不应导致 500）: %v", err)
+	}
+	got := map[string]int64{}
+	for _, c := range sum.ByFeature {
+		got[c.Key] = c.Count
+	}
+	// 19 位超限值被钳为 0（原实现 SUM 溢出或 cast 报错），合法小值正常累加
+	if got["ok"] != 8 {
+		t.Errorf("ByFeature[ok] = %d, want 8（合法计数应正常累加）", got["ok"])
+	}
+	if got["evil"] != 0 || got["huge19"] != 0 {
+		t.Errorf("ByFeature = %+v, want evil/huge19 均钳为 0", sum.ByFeature)
 	}
 }

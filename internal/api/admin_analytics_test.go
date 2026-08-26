@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,9 +133,9 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 	}
 	now := time.Now()
 	for _, ev := range []store.TrackingEvent{
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free", Version: "0.4.0", OS: "Windows", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free", Version: "0.4.0", OS: "Windows", Arch: "arm64", EventAt: now, ReceivedAt: now, Payload: []byte(`{"formats":{"jpg":2,"png":1}}`)},
 	} {
 		if err := st.RecordTrackingEvent(ctx, &ev); err != nil {
 			t.Fatalf("RecordTrackingEvent: %v", err)
@@ -170,10 +171,17 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode raw summary: %v", err)
 	}
-	for _, key := range []string{"appSlug", "days", "totals", "daily", "byLicense", "byVersion", "byOS"} {
+	for _, key := range []string{"appSlug", "days", "totals", "daily", "byLicense", "byVersion", "byOS", "byArch", "byFeature"} {
 		if _, ok := raw[key]; !ok {
 			t.Errorf("响应缺少 camelCase 字段 %q: %s", key, res.Body.String())
 		}
+	}
+	if len(sum.ByArch) != 2 || sum.ByArch[0].Key != "x86_64" || sum.ByArch[0].Count != 2 {
+		t.Errorf("ByArch = %+v, want x86_64=2, arm64=1", sum.ByArch)
+	}
+	if len(sum.ByFeature) != 2 || sum.ByFeature[0].Key != "jpg" || sum.ByFeature[0].Count != 2 ||
+		sum.ByFeature[1].Key != "png" || sum.ByFeature[1].Count != 1 {
+		t.Errorf("ByFeature = %+v, want jpg=2, png=1", sum.ByFeature)
 	}
 	totals, ok := raw["totals"].(map[string]any)
 	if !ok {
@@ -202,5 +210,121 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 	}
 	if fallback.Days != 14 {
 		t.Errorf("非法 days 回退后 Days = %d, want 14", fallback.Days)
+	}
+}
+
+func TestAdminAnalyticsExport(t *testing.T) {
+	st, router, token, _ := newAnalyticsFixture(t)
+	ctx := context.Background()
+	app, err := st.GetAppBySlug(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("GetAppBySlug: %v", err)
+	}
+	now := time.Now()
+	for _, ev := range []store.TrackingEvent{
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{"formats":{"jpg":2,"png":1}}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free", Version: "0.4.0", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{"formats":{"jpg":1}}`)},
+	} {
+		if err := st.RecordTrackingEvent(ctx, &ev); err != nil {
+			t.Fatalf("RecordTrackingEvent: %v", err)
+		}
+	}
+
+	// 未认证 → 401
+	res := doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/export?app=sujiya&days=7", "", nil)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("未认证 status=%d, want 401", res.Code)
+	}
+
+	// 正常导出
+	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/export?app=sujiya&days=7", token, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("export status=%d body=%s", res.Code, res.Body.String())
+	}
+	if ct := res.Header().Get("Content-Type"); ct != "text/csv; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/csv; charset=utf-8", ct)
+	}
+	body := res.Body.String()
+	for _, want := range []string{
+		"section,key,value",
+		"totals,sessions,2",
+		"totals,paidSessions,1",
+		"totals,freeSessions,1",
+		"daily,",
+		"byLicense,pro,1",
+		"byLicense,free,1",
+		"byVersion,0.5.0,1",
+		"byOS,Windows,2",
+		"byArch,x86_64,2",
+		"byFeature,jpg,3",
+		"byFeature,png,1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("CSV 缺少 %q:\n%s", want, body)
+		}
+	}
+
+	// 不存在的应用 → 404
+	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/export?app=no-such-app", token, nil)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("export missing app status=%d, want 404", res.Code)
+	}
+}
+
+func TestCSVSafe(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"=SUM(1,1)", "'=SUM(1,1)"},
+		{"+evil", "'+evil"},
+		{"-2+3", "'-2+3"},
+		{"@SUM(1)", "'@SUM(1)"},
+		{"\tTAB", "'\tTAB"},
+		{"\rCR", "'\rCR"},
+		{"normal-key", "normal-key"},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := csvSafe(c.in); got != c.want {
+			t.Errorf("csvSafe(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestAdminAnalyticsExportSanitizesCells 覆盖：客户端可控字段（licenseStatus / version /
+// os / arch / formats 键）以 =、+、-、@ 开头时，导出的 CSV 单元格必须被转义，
+// 防止管理员在 Excel 中打开时执行公式。
+func TestAdminAnalyticsExportSanitizesCells(t *testing.T) {
+	st, router, token, _ := newAnalyticsFixture(t)
+	ctx := context.Background()
+	app, err := st.GetAppBySlug(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("GetAppBySlug: %v", err)
+	}
+	now := time.Now()
+	ev := store.TrackingEvent{
+		AppID: app.ID, EventType: "session", DeviceID: "dev-x",
+		LicenseStatus: `=HYPERLINK("http://evil.example")`, Version: "+200",
+		OS: "@SUM(1+1)", Arch: "-1",
+		EventAt: now, ReceivedAt: now,
+		Payload: []byte(`{"formats":{"=cmd":1}}`),
+	}
+	if err := st.RecordTrackingEvent(ctx, &ev); err != nil {
+		t.Fatalf("RecordTrackingEvent: %v", err)
+	}
+
+	res := doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/export?app=sujiya", token, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("export status=%d body=%s", res.Code, res.Body.String())
+	}
+	body := res.Body.String()
+	for _, want := range []string{
+		"'=HYPERLINK",
+		"'+200",
+		"'@SUM",
+		"'-1",
+		"'=cmd",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("导出 CSV 缺少转义内容 %q:\n%s", want, body)
+		}
 	}
 }

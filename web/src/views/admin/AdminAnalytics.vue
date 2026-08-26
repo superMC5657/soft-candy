@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
-import { getAnalyticsSummary, listApps } from '../../api/admin'
+import { exportAnalytics, getAnalyticsSummary, listApps } from '../../api/admin'
 
 const apps = ref([])
 const slug = ref('') // 空 = 全部应用
@@ -42,6 +42,14 @@ function barHeight(sessions) {
 function fmtCount(n) {
   return (n ?? 0).toLocaleString('zh-CN')
 }
+
+async function downloadCsv() {
+  try {
+    await exportAnalytics(slug.value, days.value)
+  } catch (e) {
+    error.value = e.message ?? '导出失败'
+  }
+}
 </script>
 
 <template>
@@ -69,6 +77,7 @@ function fmtCount(n) {
           <option :value="30">近 30 天</option>
         </select>
       </label>
+      <button class="btn btn-secondary export-btn" type="button" @click="downloadCsv">导出 CSV</button>
       <p v-if="loading" class="filter-hint">加载中…</p>
     </div>
 
@@ -150,6 +159,38 @@ function fmtCount(n) {
             </tbody>
           </table>
         </div>
+
+        <div class="table-card">
+          <h2>按架构</h2>
+          <table>
+            <thead>
+              <tr><th>架构</th><th class="num">会话数</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in summary.byArch" :key="row.key">
+                <td>{{ row.key }}</td>
+                <td class="num">{{ fmtCount(row.count) }}</td>
+              </tr>
+              <tr v-if="summary.byArch.length === 0"><td colspan="2" class="empty">暂无数据</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="table-card">
+          <h2>按图片格式</h2>
+          <table>
+            <thead>
+              <tr><th>格式</th><th class="num">浏览次数</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in summary.byFeature" :key="row.key">
+                <td>{{ row.key }}</td>
+                <td class="num">{{ fmtCount(row.count) }}</td>
+              </tr>
+              <tr v-if="summary.byFeature.length === 0"><td colspan="2" class="empty">暂无数据</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </template>
   </section>
@@ -211,6 +252,12 @@ function fmtCount(n) {
   font-size: 13px;
   color: var(--text-secondary);
   padding-bottom: 10px;
+}
+
+.export-btn {
+  height: 40px;
+  padding: 0 20px;
+  font-size: 14px;
 }
 
 .cards {

@@ -171,3 +171,30 @@ func TestMemoryTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
 		t.Errorf("ByLicense = %+v, want 仅 pro 1 条会话", sum.ByLicense)
 	}
 }
+
+func TestMemoryFeatureDistribution(t *testing.T) {
+	s := NewMemoryStore()
+	ctx := context.Background()
+	idx := s.appBySlug["sujiya"]
+	appID := s.apps[idx].ID
+	now := time.Now()
+	events := []TrackingEvent{
+		{AppID: appID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"jpg":2,"png":1}}`)},
+		{AppID: appID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"jpg":1}}`)},
+	}
+	for i := range events {
+		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+	sum, err := s.TrackingSummary(ctx, "sujiya", 7)
+	if err != nil {
+		t.Fatalf("TrackingSummary: %v", err)
+	}
+	if len(sum.ByFeature) != 2 || sum.ByFeature[0].Key != "jpg" || sum.ByFeature[0].Count != 3 ||
+		sum.ByFeature[1].Key != "png" || sum.ByFeature[1].Count != 1 {
+		t.Errorf("ByFeature = %+v, want jpg=3, png=1", sum.ByFeature)
+	}
+}

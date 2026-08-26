@@ -97,3 +97,23 @@ export const unbindActivation = (slug, id) => request('POST', `/api/v1/admin/app
 // 埋点看板
 export const getAnalyticsSummary = (app, days) =>
   request('GET', `/api/v1/admin/analytics/summary?app=${encodeURIComponent(app ?? '')}&days=${days}`)
+
+export async function exportAnalytics(app, days) {
+  const qs = new URLSearchParams({ app: encodeURIComponent(app ?? ''), days: String(days) })
+  const res = await fetch(`/api/v1/admin/analytics/export?${qs}`, {
+    headers: { Authorization: `Bearer ${getToken() ?? ''}` }
+  })
+  if (!res.ok) {
+    await handleResponse(res, '导出失败')
+    throw new Error('导出失败')
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `analytics-${app ?? 'all'}-${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}

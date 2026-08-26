@@ -59,6 +59,7 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 
 			// 埋点看板（设计见 docs/tracking-design.md）
 			authed.GET("/analytics/summary", s.adminAnalyticsSummary)
+			authed.GET("/analytics/export", s.adminAnalyticsExport)
 		}
 	}
 }

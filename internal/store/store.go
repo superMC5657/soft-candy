@@ -174,6 +174,8 @@ type TrackingSummary struct {
 	ByLicense []CountBy      `json:"byLicense"`
 	ByVersion []CountBy      `json:"byVersion"`
 	ByOS      []CountBy      `json:"byOS"`
+	ByArch    []CountBy      `json:"byArch"`
+	ByFeature []CountBy      `json:"byFeature"`
 }
 
 // trackingWindowStart 返回看板聚合的统一起点：今天零点往前 days-1 天。
