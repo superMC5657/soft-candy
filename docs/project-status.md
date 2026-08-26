@@ -29,7 +29,7 @@
 | 虎皮椒支付 + 自动发 CDK | ✅ 代码完成 | 下单/验签/结算/发卡全链路；虎皮椒实现待真实商户号实测 |
 | 管理后台（上架、发卡、订单、退款、版本发布、设备解绑） | ✅ 已完成 | 含 Ed25519 多级密钥与设备绑定管理；2026-08-25 补充产品/订单删除（见 2.17） |
 | 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；安装包上传支持 local / OSS 签名，真实 OSS 联调待凭据 |
-| 邮件送达 CDK | ✅ 代码完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；待真实授权码实测（`go run ./scripts/mailtest <收件邮箱>`） |
+| 邮件送达 CDK | ✅ 已完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；真实授权码已实测（2026-08-25 前，QQ 邮箱成功送达收件箱，`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
 | 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）；per-app token 鉴权与频率限制已完成（见 2.19） |
@@ -246,7 +246,9 @@
   未配置时打印指引；`.env.example` 补 SMTP_PASS 注释（授权码 ≠ 登录密码）
 - **QUIT 语义修正（2026-08-22，随 2.13 code review）**：DATA 被服务端接受后 QUIT 失败不再报错，
   避免把已送达邮件表现为发送失败导致支付回调重试重复发信；新增「DATA 接受后直接断开」测试覆盖
-- 未完成：真实授权码实测（需用户侧 QQ 邮箱授权码，见 4.2）；失败重试的持久化队列已于 2026-08-26 完成（见 2.21）
+- **真实授权码实测通过（2026-08-25 前用户侧完成）✅**：`.env` 配 `MAIL_PROVIDER=smtp` + `SMTP_USER`/`SMTP_PASS`
+  后 `go run ./scripts/mailtest <收件邮箱>` 验证成功，QQ 邮箱邮件成功送达收件箱；
+  失败重试的持久化队列已于 2026-08-26 完成（见 2.21）
 
 ### 2.15 ✅ 补写根目录 README（2026-08-23）
 
@@ -376,7 +378,8 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `tracking_events.payload` 非空约束、按空 `appSlug` 聚合受其它用例残留影响、自建产品未 `OnSale` 导致按 slug
   校验返回 `ErrNotFound`——补 `Payload`、改按 `app.Slug` 过滤、产品设 `OnSale: true`；
   `TestQueueDropsAfterMaxAttempts` 与新队列丢弃用例的 `OnDropped` 回写 slice 存在数据竞争（`-race` 检出），加 `sync.Mutex` 保护
-- **未完成**：真实 SMTP 授权码实测（见 4.2）；管理端查看/重放界面已随 2.22 补齐
+- **补充（2026-08-26）**：管理端查看/重放界面已随 2.22 落地（`.scratch/llm-next-backlog` A1 邮件队列管理后台）；
+  真实 SMTP 授权码实测此前已由用户侧完成（成功送达收件箱，见 4.2）——本节原始「未完成」两项均已闭环
 
 ### 2.22 ✅ 大模型候选清单 A 类落地（2026-08-26）
 
@@ -593,7 +596,7 @@ go build -o .dev/backend.exe .
 | 事项 | 说明 |
 |---|---|
 | 虎皮椒商户号 | 下单参数、回调验签、退款接口均按公开文档编写，须小额订单实测后切换 `PAYMENT_PROVIDER=hupijiao` |
-| QQ 邮箱 SMTP | 配置 `SMTP_USER`/`SMTP_PASS`（授权码，非登录密码）切 `MAIL_PROVIDER=smtp`；实测用 `go run ./scripts/mailtest <收件邮箱>` 一条命令验证送达与垃圾箱率；实现含 10s 超时与 RFC 2047 中文主题编码 |
+| 腾讯 QQ 邮箱 SMTP | ✅ 已实测 | `MAIL_PROVIDER=smtp` + `SMTP_USER`/`SMTP_PASS`（授权码，非登录密码）已配置并实测通过（`go run ./scripts/mailtest <收件邮箱>`，成功送达收件箱，2026-08-25 前）；实现含 10s 超时与 RFC 2047 中文主题编码 |
 | OSS + CDN 直传 | 安装包上传已支持 local / OSS REST 签名并接入后台表单（见 2.22）；真实 bucket / AccessKey / CDN 域名实测待人工提供 |
 | 占位信息替换 | 支持邮箱/ICP 已改为构建期 `VITE_SUPPORT_EMAIL` / `VITE_ICP_NO` 覆盖（见 `web/src/config.js`）；真实邮箱、备案号、截图与下载地址仍待人工提供 |
 
@@ -642,8 +645,8 @@ go build -o .dev/backend.exe .
 ### 4.8 大模型下一步候选清单（2026-08-26 A 类已落地）
 
 仓库内可直接闭环的 A 类候选已全部落地（见 2.22），明细与验收口径见
-`docs/llm-next-backlog/spec.md`。剩余任务为真实支付/SMTP/OSS/域名联调与 image-viewer M5 发布，
-均需人工提供凭据或单独授权。
+`docs/llm-next-backlog/spec.md`。剩余任务为真实支付/OSS/域名联调与 image-viewer M5 发布，
+均需人工提供凭据或单独授权。（SMTP 真实授权码实测已于 2026-08-25 前完成，见 4.2）
 
 ## 5. 仓库结构
 

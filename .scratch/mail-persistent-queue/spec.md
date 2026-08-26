@@ -23,7 +23,7 @@
 - `TestPGTrackingSummaryWindowStartsAtLocalDay`：漏设 `Payload` 触发 `tracking_events.payload` 非空约束；按空 `appSlug` 聚合受其它用例残留影响；自建产品未 `OnSale` 导致 `TrackingSummary` 按 slug 校验返回 `ErrNotFound`——补 `Payload`、改按 `app.Slug` 过滤、产品设 `OnSale: true`
 - `TestQueueDropsAfterMaxAttempts` 与新增持久化队列丢弃用例：`OnDropped` 回写 `dropped` slice 与主 goroutine 读存在数据竞争（`-race` 检出），加 `sync.Mutex` 保护
 
-## 未完成
+## 补充（后续均闭环）
 
-- 邮件持久化队列的管理端查看/重放界面（当前只在数据库可查，无 UI）
-- 真实 SMTP 授权码实测仍待用户提供（`MAIL_PROVIDER=smtp`，见 `docs/project-status.md` 4.2）
+- 管理端查看/重放界面已随 2.22 A1 落地（`/admin/mail` 邮件队列列表/重试页面，2026-08-26，见 `docs/project-status.md` 2.22）
+- 真实 SMTP 授权码实测已于 2026-08-25 前用户侧完成（成功送达收件箱，见 `.scratch/smtp-mail/spec.md`）
