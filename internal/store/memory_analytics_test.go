@@ -405,6 +405,13 @@ func TestMemoryTrackingRetention(t *testing.T) {
 	yesterday := noon(1).Format("2006-01-02")
 	today := noon(0).Format("2006-01-02")
 	day4ago := noon(4).Format("2006-01-02")
+	day3ago := noon(3).Format("2006-01-02")
+
+	// 零 cohort 日期应返回空 retention，而不是已到期观察点的 "0 / 0.0%"。
+	// 这是与 Postgres 零值补齐分支的显式 parity 断言。
+	if c := byDay[day3ago]; c.Devices != 0 || len(c.Retention) != 0 {
+		t.Errorf("day3ago 零 cohort 行 = %+v, want Devices=0 Retention=[]", c)
+	}
 
 	// 昨天 cohort：d0/d1 两个设备，第 1 天留存 = d0 → 1 台 50%
 	c := byDay[yesterday]

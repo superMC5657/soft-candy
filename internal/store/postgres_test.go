@@ -812,6 +812,7 @@ func TestPGTrackingRetention(t *testing.T) {
 	yesterday := noon(1).Format("2006-01-02")
 	today := noon(0).Format("2006-01-02")
 	day4ago := noon(4).Format("2006-01-02")
+	day2ago := noon(2).Format("2006-01-02")
 	find := func(pts []RetentionPoint, day int) *RetentionPoint {
 		for i := range pts {
 			if pts[i].Day == day {
@@ -819,6 +820,11 @@ func TestPGTrackingRetention(t *testing.T) {
 			}
 		}
 		return nil
+	}
+
+	// 零 cohort 日期应返回空 retention（与 Memory 保持一致，而不是 "0 / 0.0%"）。
+	if c := byDay[day2ago]; c.Devices != 0 || len(c.Retention) != 0 {
+		t.Errorf("day2ago 零 cohort 行 = %+v, want Devices=0 Retention=[]", c)
 	}
 
 	c := byDay[yesterday]

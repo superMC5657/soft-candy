@@ -1073,13 +1073,17 @@ func (s *PostgresStore) TrackingRetention(ctx context.Context, appSlug string, d
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// 补齐窗口内零 cohort 日期（与 Memory 实现一致，保证表格连续）
+	// 补齐窗口内零 cohort 日期（与 Memory 实现一致，保证表格连续）。
+	// 这里也调用 retentionPoints，使零 cohort 行的 retention 契约与 Memory 完全一致。
 	for i := 0; i < days; i++ {
 		day := start.AddDate(0, 0, i).Format("2006-01-02")
 		if c, ok := byDay[day]; ok {
 			ret.Cohorts = append(ret.Cohorts, c)
 		} else {
-			ret.Cohorts = append(ret.Cohorts, RetentionCohort{Date: day, Retention: []RetentionPoint{}})
+			ret.Cohorts = append(ret.Cohorts, RetentionCohort{
+				Date:      day,
+				Retention: retentionPoints(day, 0, nil),
+			})
 		}
 	}
 	return ret, nil

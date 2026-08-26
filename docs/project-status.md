@@ -539,13 +539,17 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `retention` 为 `[{ day, devices, rate }]`（`day` ∈ 1/3/7/14/30，留存率百分数 1 位小数）
 - **双实现**：Postgres（CTE `first_seen` 取每设备最早 received_at + `daily_active` 每日活跃集合，
   cohort 日 + N 天 `EXISTS` 判断留存，零 cohort 日期由 Go 侧补齐）与 Memory（同口径遍历实现）
-  语义一致；未到期（cohort 日 + N 在未来）观察点不返回，前端显示 "—"
+  语义一致；未到期（cohort 日 + N 在未来）观察点不返回，前端显示 "—"；零 cohort 行
+  统一返回空 `retention`（前端同样显示 "—"，不输出 "0 / 0.0%"）
 - **前端**：看板页新增「留存分析」卡片（首次活跃日 / 新增设备 / 第 1/3/7/14/30 天
   设备数+留存率表格，横向滚动防窄屏挤压）
 - **测试**：`TestMemoryTrackingRetention` + `TestPGTrackingRetention`（PG 集成）覆盖 cohort
   大小、第 1/3 天留存、未到期过滤、app 过滤/404、零值补齐；`TestAdminAnalyticsRetention`
   覆盖鉴权、camelCase 契约、404、非法 days 回退；
   `go test ./...`（含 PG 集成）、`go vet ./...`、`npm run build` 全绿
+- **评审修复**：Memory / Postgres 零 cohort 行原先一个返回已到期 "0 / 0.0%" 观察点、一个返回空数组；
+  现 `retentionPoints` 对 `cohortSize <= 0` 统一返回空 `retention`，并补 `TestRetentionPointsZeroCohortIsEmpty`
+  与两个 store 级 parity 断言
 
 ## 3. 当前本地运行方式
 

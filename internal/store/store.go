@@ -196,22 +196,24 @@ var retentionDays = []int{1, 3, 7, 14, 30}
 // 日期按本地时区自然日解析（"2006-01-02" 纯日期运算，与 Postgres 的 DATE_TRUNC
 // 口径一致；Postgres 数据库与 Go 进程时区一致的部署下无偏差）。
 func retentionPoints(cohortDay string, cohortSize int64, retained map[int]int64) []RetentionPoint {
+	out := []RetentionPoint{}
+	if cohortSize <= 0 {
+		// 零 cohort 行不产出留存点。Memory / Postgres 共用该分支，避免前端对同
+		// 一零 cohort 日期分别渲染 "0 / 0.0%" 与 "—"；零 cohort 行各列统一显示 "—"。
+		return out
+	}
 	d, err := time.ParseInLocation("2006-01-02", cohortDay, time.Local)
 	if err != nil {
-		return nil
+		return out
 	}
 	now := time.Now()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	out := []RetentionPoint{}
 	for _, n := range retentionDays {
 		if d.AddDate(0, 0, n).After(today) {
 			continue // 未到期
 		}
 		r := retained[n]
-		rate := 0.0
-		if cohortSize > 0 {
-			rate = math.Round(float64(r)/float64(cohortSize)*1000) / 10
-		}
+		rate := math.Round(float64(r)/float64(cohortSize)*1000) / 10
 		out = append(out, RetentionPoint{Day: n, Devices: r, Rate: rate})
 	}
 	return out
@@ -227,7 +229,7 @@ type RetentionPoint struct {
 
 // RetentionCohort 是一个设备首次活跃日（cohort 日）的留存数据。
 type RetentionCohort struct {
-	Date      string           `json:"date"`   // 首次活跃日 YYYY-MM-DD
+	Date      string           `json:"date"`    // 首次活跃日 YYYY-MM-DD
 	Devices   int64            `json:"devices"` // 该日首次活跃设备数（cohort 大小）
 	Retention []RetentionPoint `json:"retention"`
 }

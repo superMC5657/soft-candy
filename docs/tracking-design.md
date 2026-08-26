@@ -222,7 +222,8 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
   `days` 控制 cohort 日窗口（今天零点往前 `days-1` 天，与看板一致），窗口内每天一行（零 cohort 日期补齐），
   列为 cohort 设备数 + 第 1/3/7/14/30 天仍活跃的设备数与留存率（百分比，1 位小数，四舍五入；
   留存率 = 留存设备数 / cohort 设备数 × 100）。未到期（cohort 日 + N 在未来）的观察点不返回，
-  前端显示 "—"；空 device_id 的事件不参与 cohort（与活跃设备口径一致）。
+  前端显示 "—"；零 cohort 日期行返回空 `retention`，各留存列同样显示 "—"；
+  空 device_id 的事件不参与 cohort（与活跃设备口径一致）。
 - **看板契约与窗口**：API 返回 camelCase JSON（`appSlug` / `days` / `totals` / `daily` /
   `byLicense` / `byVersion` / `byOS` / `byArch` / `byFeature`，数组元素为 `date`+`sessions` 或 `key`+`count`，
   `byFeature` 键为 `appSlug/格式`（未指定 `app` 时，防跨产品同名键相加）或纯格式名（指定 `app` 时）；
