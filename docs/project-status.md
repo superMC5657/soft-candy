@@ -465,6 +465,48 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   列表/详情同步派生、beta 与 macos 不混入、新版本发布后自动跟随）；`go test ./...`、
   `go vet ./...`、PG 集成测试（`SC_TEST_DATABASE_URL`）、`npm run build` 全绿。
 
+### 2.27 ✅ 埋点失败重试队列（analytics_outbox，2026-08-27）
+
+补齐 `docs/tracking-design.md` §6.1 的纯代码缺口：`tracking_events` 落库失败不再只记日志忽略，
+改为先写入持久化重试队列，worker 后台重放，管理端可查看/手动重试（模式对齐邮件 outbox 2.21）：
+
+- **持久化抽象**：`internal/analytics/outbox.go` 定义 `QueuedEvent`（canonical 字段 + `attempts` /
+  `status` / `next_at` / `last_error` / `sent_at`，`AppSlug` 仅列表返回）+ `analytics.Outbox` 接口
+  （`EnqueueEvent` / `ClaimDueEvents` / `MarkEventSent` / `MarkEventFailed`）；
+  `internal/analytics/persistent.go` 实现 worker（`PersistentQueue`）：入队唤醒、周期轮询、
+  `FOR UPDATE SKIP LOCKED` 原子认领 + 租约、失败指数退避（1s→2s→4s…，上限 5 分钟，
+  `MaxAttempts` 默认 5 超限置 `dropped`）、关停排空、重启续投遗留 pending。
+- **存储双实现**：`sql/schema.sql` 新增 `analytics_outbox`（`app_id` 外键级联 + 认领索引）；
+  `internal/store/analytics_outbox.go`（PG：认领/状态机/管理端列表 join apps 填 `appSlug`、
+  不返回 payload 大字段/手动重试不重置在途租约）+ `MemoryStore` 同语义实现，
+  `DeleteApp` 同步清理排队事件（与 tracking_events 级联语义一致）。
+- **接线**：`main.go` 中 `directSink`（只写 `tracking_events`）失败 → `analyticsQueue.Enqueue`；
+  入队也失败（同故障面）时与旧行为一致只记日志、不阻塞客户端上报；优雅关停时 `Close` 排空到期事件。
+- **管理端**：`GET /api/v1/admin/analytics/outbox?status=&limit=&offset=` +
+  `POST /admin/analytics/outbox/{id}/retry`（404 `ANALYTICS_EVENT_NOT_FOUND`）；
+  管理后台新增「埋点队列」页面（`/admin/analytics-outbox`），展示产品/设备/版本/状态/尝试次数/
+  最近错误并支持手动重试，交互与「邮件队列」页一致。
+- **验证**：worker 单测（送达/退避重试/超限丢弃/关停拒绝/重启续投）+ API 测试（列表/筛选/重试/
+  camelCase `id`）+ PG 集成测试 5 用例（认领/租约防重复/退避不重领/列表 join/手动重试不重置租约）
+  全部通过；`go vet ./...`、`npm run build` 全绿。
+- **文档**：`docs/tracking-design.md` §6.1/§7、`docs/api.md` 管理端接口表、新增
+  `docs/adr/0005-analytics-outbox.md`。
+
+### 2.28 ✅ 埋点 outbox 评审修复（2026-08-27）
+
+对 2.27 做一轮评审后修复两个 P2 契约/统计正确性问题：
+
+- **Memory 列表不再回传 payload（P2）**：`MemoryStore.ListAnalyticsOutbox` 原样拷贝
+  `QueuedEvent` 导致 `STORE_DRIVER=memory` 管理端列表把原始负载序列化为 base64，违反
+  `docs/api.md` 的「不返回 payload 大字段」契约；现追加前清空 `Payload`，与 Postgres 一致。
+  新增 `TestMemoryListAnalyticsOutboxOmitsPayload`。
+- **重放事件保留首次 received_at（P2）**：原 `QueuedEvent.Event()` 不还原 `ReceivedAt`，
+  `directSink` 又总写 `time.Now()`，跨自然日边界失败后重放会落错统计日。现 `analytics.Event`
+  增加 `ReceivedAt`，`QueuedEvent.Event()` / `PersistentQueue.Enqueue` 保留首次接收时间，
+  `directSink` 仅在零值时回退 `time.Now()`（覆盖非排队路径）。新增
+  `TestPersistentQueuePreservesReceivedAt`。
+- **验证**：`go test ./internal/analytics ./internal/store ./internal/api` 全绿。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：
@@ -552,13 +594,14 @@ go build -o .dev/backend.exe .
 - 环境变量固化（管理员凭据、JWT 密钥、支付与 SMTP 凭据）
 - 单二进制构建流水线：`cd web && npm run build` → `go build`
 
-### 4.5 应用埋点（接口 + 落库 + 看板 + 鉴权限流已完成，后续演进见 tracking-design.md 6.1）
+### 4.5 应用埋点（接口 + 落库 + 看板 + 鉴权限流 + 失败重试队列已完成，后续演进见 tracking-design.md 6.1）
 
 - 设计稿：`docs/tracking-design.md`
 - 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、
   首个客户端（看图王）会话统计真实上报（见 2.16）、canonical event 落库 `tracking_events` +
-  管理端数据看板（见 2.18）、per-app token 埋点鉴权与频率限制（见 2.19）
-- 未完成：失败重试队列、Web/Wails SDK、外部平台导出、
+  管理端数据看板（见 2.18）、per-app token 埋点鉴权与频率限制（见 2.19）、
+  落库失败重试队列 analytics_outbox（见 2.27）
+- 未完成：Web/Wails SDK、外部平台导出、
   更丰富看板维度（留存 / 功能使用分布）
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~

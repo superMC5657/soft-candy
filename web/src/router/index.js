@@ -12,6 +12,7 @@ import AdminApps from '../views/admin/AdminApps.vue'
 import AdminVersions from '../views/admin/AdminVersions.vue'
 import AdminLicenses from '../views/admin/AdminLicenses.vue'
 import AdminAnalytics from '../views/admin/AdminAnalytics.vue'
+import AdminAnalyticsOutbox from '../views/admin/AdminAnalyticsOutbox.vue'
 import AdminMailOutbox from '../views/admin/AdminMailOutbox.vue'
 import { getToken } from '../api/admin'
 
@@ -37,6 +38,7 @@ const router = createRouter({
         { path: 'versions', name: 'admin-versions', component: AdminVersions },
         { path: 'licenses', name: 'admin-licenses', component: AdminLicenses },
         { path: 'analytics', name: 'admin-analytics', component: AdminAnalytics },
+        { path: 'analytics-outbox', name: 'admin-analytics-outbox', component: AdminAnalyticsOutbox },
         { path: 'mail', name: 'admin-mail', component: AdminMailOutbox }
       ]
     }

@@ -128,7 +128,7 @@ func (s *PostgresStore) ListMailOutbox(ctx context.Context, status string, limit
 }
 
 // RetryMail 手动重试邮件：dropped 随时可重试；pending 仅在尚未被 worker 认领
-//（next_at 未进入租约或退避）时允许重试，避免重置在途租约造成重复发送。
+// （next_at 未进入租约或退避）时允许重试，避免重置在途租约造成重复发送。
 func (s *PostgresStore) RetryMail(ctx context.Context, id int64) error {
 	tag, err := s.pool.Exec(ctx,
 		`UPDATE mail_outbox SET status = 'pending', attempts = 0, next_at = now(), last_error = ''

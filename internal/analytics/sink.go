@@ -17,6 +17,7 @@ type Event struct {
 	OS            string    // 系统描述
 	Arch          string    // 架构
 	EventAt       time.Time // 事件发生时间（客户端上报）
+	ReceivedAt    time.Time // 服务端接收时间；排队重放时保留首次接收时间
 	Payload       []byte    // 应用原始负载（JSON 对象）
 }
 

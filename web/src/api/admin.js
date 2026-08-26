@@ -136,3 +136,10 @@ export function listMailOutbox({ status = '', limit = 20, offset = 0 } = {}) {
   return request('GET', `/api/v1/admin/mail/outbox?${qs}`)
 }
 export const retryMail = (id) => request('POST', `/api/v1/admin/mail/outbox/${id}/retry`)
+
+// 埋点失败重试队列（analytics_outbox）
+export function listAnalyticsOutbox({ status = '', limit = 20, offset = 0 } = {}) {
+  const qs = new URLSearchParams({ status, limit: String(limit), offset: String(offset) })
+  return request('GET', `/api/v1/admin/analytics/outbox?${qs}`)
+}
+export const retryAnalyticsEvent = (id) => request('POST', `/api/v1/admin/analytics/outbox/${id}/retry`)

@@ -64,9 +64,13 @@ func main() {
 
 	server := api.NewServer(cfg, st, payProvider, mailSender)
 	// image-viewer 埋点：解析后打印日志并落库（canonical Event → tracking_events）。
-	// 落库失败由组件内部忽略（尽力而为），不阻塞客户端上报。
-	iv := analytics.NewImageViewer()
-	iv.Sink = func(ctx context.Context, e analytics.Event) error {
+	// 落库失败进入 analytics_outbox 排队重试（后台 worker 重新投递，进程重启不丢排队事件，
+	// 见 docs/tracking-design.md §6.1）；入队也失败时与旧行为一致只记日志、不阻塞上报。
+	directSink := func(ctx context.Context, e analytics.Event) error {
+		receivedAt := e.ReceivedAt
+		if receivedAt.IsZero() {
+			receivedAt = time.Now()
+		}
 		return st.RecordTrackingEvent(ctx, &store.TrackingEvent{
 			AppID:         e.AppID,
 			EventType:     e.EventType,
@@ -76,9 +80,27 @@ func main() {
 			OS:            e.OS,
 			Arch:          e.Arch,
 			EventAt:       e.EventAt,
-			ReceivedAt:    time.Now(),
+			ReceivedAt:    receivedAt,
 			Payload:       e.Payload,
 		})
+	}
+	var analyticsQueue *analytics.PersistentQueue
+	if outbox, ok := st.(analytics.Outbox); ok {
+		analyticsQueue = analytics.NewPersistentQueue(directSink, outbox, analytics.OutboxConfig{})
+	}
+	iv := analytics.NewImageViewer()
+	iv.Sink = func(ctx context.Context, e analytics.Event) error {
+		if err := directSink(ctx, e); err != nil {
+			if analyticsQueue != nil {
+				if qErr := analyticsQueue.Enqueue(ctx, e); qErr != nil {
+					log.Printf("[analytics] appID=%d 落库失败且入队失败（同故障面，数据尽力而为）: %v", e.AppID, err)
+				} else {
+					log.Printf("[analytics] appID=%d 落库失败，已入 analytics_outbox 排队重试: %v", e.AppID, err)
+				}
+			}
+			return err // 组件记录「落库失败（忽略，不影响上报）」
+		}
+		return nil
 	}
 	server.Analytics.Register("image-viewer", iv)
 	server.Auth = initAuthenticator(cfg)
@@ -115,6 +137,10 @@ func main() {
 		q.Close(queueCtx)
 	case *mail.PersistentQueue:
 		q.Close(queueCtx)
+	}
+	// 埋点重试队列同样排空到期事件；剩余事件留在 outbox，下次启动续投
+	if analyticsQueue != nil {
+		analyticsQueue.Close(queueCtx)
 	}
 }
 

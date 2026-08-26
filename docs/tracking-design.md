@@ -1,7 +1,7 @@
 # 埋点上报设计（tracking-design）
 
-> 状态：基础版 + 落库/看板/鉴权限流/导出已实现
-> 更新日期：2026-08-25
+> 状态：基础版 + 落库/看板/鉴权限流/导出/失败重试队列已实现
+> 更新日期：2026-08-27
 > 适用范围：soft-candy 后端接收各桌面应用埋点，当前以 image-viewer（看图王）为第一个接入方——
 > 客户端已按本文档协议实现并正常退出时真实上报（接入记录见 `docs/project-status.md` 2.16）；
 > canonical event 已落库 `tracking_events`，管理后台提供数据看板（见 `.scratch/analytics-dashboard/spec.md`）。
@@ -169,10 +169,10 @@ server.Analytics.Register("my-app", &MyAppComponent{})
 - ✅ 管理端数据看板（`GET /api/v1/admin/analytics/summary` + `/admin/analytics` 页面，
   `.scratch/analytics-dashboard/spec.md`）
 - ✅ per-app token 埋点鉴权与频率限制（见 §6.1；服务端字段校验随组件解析实现）
+- ✅ 本地队列和失败重试（analytics_outbox，见 §6.1；落库失败入队、worker 退避重试、管理端查看/重试）
 - 增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook
-- 增加本地队列和失败重试，避免退出上报或瞬时网络问题丢数据
 
-## 6.1 落库与看板（2026-08-25 已实现）
+## 6.1 落库/看板与失败重试队列（2026-08-27 已实现 ✅）
 
 canonical event 落库链路：
 
@@ -209,6 +209,20 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
   缺失/错误返回 `401 UNAUTHORIZED`，旧 token 生成即失效；token 为空的产品不校验（兼容已接入客户端）。
   限流：单产品单 IP 滑动窗口每分钟最多 60 次，超出 `429 RATE_LIMITED`（内存实现，单机部署足够）。
   公开接口（`GET /apps` / `GET /apps/{slug}`）返回前剥离 token，仅管理端可见。
+- **失败重试队列（2026-08-27 补齐）**：`tracking_events` 落库失败不再只是忽略——事件先写入
+  `analytics_outbox`（`app_id` 外键级联 / canonical 字段 / `attempts` / `status` / `next_at` /
+  `last_error` / `created_at` / `sent_at`），后台 worker 用 `FOR UPDATE SKIP LOCKED` 原子认领
+  到期事件重新投递 `tracking_events`，失败按指数退避重试（1s → 2s → 4s …，上限 5 分钟，
+  `MaxAttempts` 默认 5，超出置 `dropped`），进程重启/崩溃不丢排队中事件（模式对齐邮件 outbox，
+  见 `docs/adr/0002-persistent-mail-outbox.md` 与 `docs/adr/0005-analytics-outbox.md`）；
+  `MemoryStore` / `PostgresStore` 双实现，管理端「埋点队列」页面
+  （`GET /api/v1/admin/analytics/outbox?status=&limit=&offset=` + `POST /admin/analytics/outbox/{id}/retry`）
+  可查看 pending / sent / dropped、失败原因并手动重试；手动重试仅对 `dropped` 或尚未进入
+  租约/退避的 `pending` 生效（不重置在途租约，避免并发重复投递）。
+  重放投递沿用首次入队的 `received_at`（不把重试成功时间写入 `tracking_events`），避免看板
+  自然日聚合被重试时间污染；管理端列表不回传 `payload` 大字段（Postgres / Memory 同语义）。
+  边界：落库与入队同故障面（如数据库整体不可用）时数据仍会丢，埋点保持尽力而为语义，
+  不阻塞客户端上报。
 
 ## 7. 当前边界
 
@@ -218,4 +232,5 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
 - 产品配置了 `analytics_token` 后，缺失或错误 token 返回 `401 UNAUTHORIZED`（见 §6.1）。
 - 单产品单 IP 每分钟超过 60 次上报返回 `429 RATE_LIMITED`（见 §6.1）。
 - 组件处理失败时返回 `502 ANALYTICS_PROCESSING_FAILED`。
-- 已落库 `tracking_events`（canonical event，落库失败忽略不阻塞上报）；尚未做失败重试与本地队列。
+- 已落库 `tracking_events`（canonical event）；落库失败自动进入 `analytics_outbox` 排队重试
+  （worker 退避重试、管理端可查看/手动重试，见 §6.1），落库与入队同故障面时仍只记日志不阻塞上报。

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"soft-candy/internal/analytics"
 	"soft-candy/internal/mail"
 )
 
@@ -16,21 +17,23 @@ const maxInt64 = int64(1<<63 - 1)
 
 // MemoryStore 仅用于本地联调（STORE_DRIVER=memory），数据不持久化。
 type MemoryStore struct {
-	mu             sync.Mutex
-	apps           []App
-	appBySlug      map[string]int
-	orders         map[string]*Order
-	orderByID      map[int64]*Order
-	orderSeq       []*Order // 按创建顺序，用于管理端倒序列表
-	cdkByOrder     map[int64]*memoryCDK
-	cdkByCode      map[string]*memoryCDK
-	licenseLevels  []LicenseLevel
-	activations    []Activation
-	versions       []Version
-	trackingEvents []TrackingEvent
-	mailOutbox     []mail.QueuedMail
-	mailOutboxSeq  int64
-	nextID         int64
+	mu                 sync.Mutex
+	apps               []App
+	appBySlug          map[string]int
+	orders             map[string]*Order
+	orderByID          map[int64]*Order
+	orderSeq           []*Order // 按创建顺序，用于管理端倒序列表
+	cdkByOrder         map[int64]*memoryCDK
+	cdkByCode          map[string]*memoryCDK
+	licenseLevels      []LicenseLevel
+	activations        []Activation
+	versions           []Version
+	trackingEvents     []TrackingEvent
+	mailOutbox         []mail.QueuedMail
+	mailOutboxSeq      int64
+	analyticsOutbox    []analytics.QueuedEvent
+	analyticsOutboxSeq int64
+	nextID             int64
 }
 
 type memoryCDK struct {
@@ -170,6 +173,13 @@ func (s *MemoryStore) DeleteApp(_ context.Context, slug string) error {
 		}
 	}
 	s.trackingEvents = events
+	oevents := s.analyticsOutbox[:0]
+	for _, e := range s.analyticsOutbox {
+		if e.AppID != id {
+			oevents = append(oevents, e)
+		}
+	}
+	s.analyticsOutbox = oevents
 	return nil
 }
 
@@ -1029,6 +1039,138 @@ func (s *MemoryStore) RetryMail(_ context.Context, id int64) error {
 		m.Attempts = 0
 		m.NextAt = now
 		m.LastError = ""
+		return nil
+	}
+	return ErrNotFound
+}
+
+// EnqueueEvent 入队一条待重试埋点事件（Memory 联调实现，重启即丢）。
+func (s *MemoryStore) EnqueueEvent(_ context.Context, e analytics.QueuedEvent) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.analyticsOutboxSeq++
+	e.ID = s.analyticsOutboxSeq
+	e.Status = "pending"
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now()
+	}
+	s.analyticsOutbox = append(s.analyticsOutbox, e)
+	return nil
+}
+
+// ClaimDueEvents 原子领取到期事件并把 next_at 推进为租约，语义与 Postgres 实现一致。
+func (s *MemoryStore) ClaimDueEvents(_ context.Context, now time.Time, limit int, lease time.Duration) ([]analytics.QueuedEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 1
+	}
+	out := []analytics.QueuedEvent{}
+	for i := range s.analyticsOutbox {
+		if len(out) >= limit {
+			break
+		}
+		e := &s.analyticsOutbox[i]
+		if e.Status == "pending" && !e.NextAt.After(now) {
+			out = append(out, *e)
+			e.NextAt = now.Add(lease)
+		}
+	}
+	return out, nil
+}
+
+// MarkEventSent 标记事件已成功落库。
+func (s *MemoryStore) MarkEventSent(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.analyticsOutbox {
+		if s.analyticsOutbox[i].ID == id {
+			now := time.Now()
+			s.analyticsOutbox[i].Status = "sent"
+			s.analyticsOutbox[i].SentAt = &now
+			s.analyticsOutbox[i].LastError = ""
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+// MarkEventFailed 记录一次投递失败；dropped 为 true 时置为终态，否则保持 pending 等待重试。
+func (s *MemoryStore) MarkEventFailed(_ context.Context, id int64, attempts int, nextAt time.Time, dropped bool, errMsg string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.analyticsOutbox {
+		if s.analyticsOutbox[i].ID == id {
+			e := &s.analyticsOutbox[i]
+			e.Attempts = attempts
+			e.NextAt = nextAt
+			e.LastError = errMsg
+			e.Status = "pending"
+			if dropped {
+				e.Status = "dropped"
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+// ListAnalyticsOutbox 按状态分页返回排队事件（status 为空返回全部）；顺带反查 AppSlug。
+func (s *MemoryStore) ListAnalyticsOutbox(_ context.Context, status string, limit, offset int) ([]analytics.QueuedEvent, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	slugByID := map[int64]string{}
+	for _, a := range s.apps {
+		slugByID[a.ID] = a.Slug
+	}
+	filtered := []analytics.QueuedEvent{}
+	for i := len(s.analyticsOutbox) - 1; i >= 0; i-- { // 新事件在前
+		e := s.analyticsOutbox[i]
+		if status != "" && e.Status != status {
+			continue
+		}
+		e.Payload = nil
+		e.AppSlug = slugByID[e.AppID]
+		filtered = append(filtered, e)
+	}
+	total := len(filtered)
+	if offset >= total {
+		return []analytics.QueuedEvent{}, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return filtered[offset:end], total, nil
+}
+
+// RetryAnalyticsEvent 手动重试事件：dropped 随时可重试；pending 仅在未被 worker 认领
+// （next_at 未进入租约或退避）时允许重试；已投递、不存在或正在处理中返回 ErrNotFound。
+func (s *MemoryStore) RetryAnalyticsEvent(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for i := range s.analyticsOutbox {
+		e := &s.analyticsOutbox[i]
+		if e.ID != id {
+			continue
+		}
+		if e.Status != "pending" && e.Status != "dropped" {
+			return ErrNotFound
+		}
+		if e.Status == "pending" && e.NextAt.After(now) {
+			return ErrNotFound
+		}
+		e.Status = "pending"
+		e.Attempts = 0
+		e.NextAt = now
+		e.LastError = ""
 		return nil
 	}
 	return ErrNotFound

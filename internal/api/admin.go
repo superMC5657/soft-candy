@@ -65,6 +65,10 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			// 邮件持久化队列管理（mail_outbox 管理端查看/重试）
 			authed.GET("/mail/outbox", s.adminListMailOutbox)
 			authed.POST("/mail/outbox/:id/retry", s.adminRetryMail)
+
+			// 埋点失败重试队列管理（analytics_outbox 管理端查看/重试）
+			authed.GET("/analytics/outbox", s.adminListAnalyticsOutbox)
+			authed.POST("/analytics/outbox/:id/retry", s.adminRetryAnalyticsEvent)
 		}
 	}
 }
@@ -564,6 +568,36 @@ func (s *Server) adminRetryMail(c *gin.Context) {
 	if err := s.Store.RetryMail(c.Request.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.apiError(c, http.StatusNotFound, "MAIL_NOT_FOUND", "邮件不存在、已发送或正在处理/退避中，无法重试")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"retried": id})
+}
+
+// adminListAnalyticsOutbox 返回埋点失败重试队列分页列表（管理端查看 pending / sent / dropped 与失败原因）。
+func (s *Server) adminListAnalyticsOutbox(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	items, total, err := s.Store.ListAnalyticsOutbox(c.Request.Context(), c.Query("status"), limit, offset)
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": total})
+}
+
+// adminRetryAnalyticsEvent 手动重试 dropped 或尚未进入租约/退避的 pending 事件：重置为待投递，清空失败历史。
+func (s *Server) adminRetryAnalyticsEvent(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "事件 ID 不正确")
+		return
+	}
+	if err := s.Store.RetryAnalyticsEvent(c.Request.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.apiError(c, http.StatusNotFound, "ANALYTICS_EVENT_NOT_FOUND", "事件不存在、已落库或正在处理/退避中，无法重试")
 			return
 		}
 		s.serverError(c, err)

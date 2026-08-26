@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"soft-candy/internal/analytics"
 )
 
 // seedTracking 以当前时间写入 n 条埋点事件并返回。
@@ -196,6 +198,35 @@ func TestMemoryFeatureDistribution(t *testing.T) {
 	if len(sum.ByFeature) != 2 || sum.ByFeature[0].Key != "jpg" || sum.ByFeature[0].Count != 3 ||
 		sum.ByFeature[1].Key != "png" || sum.ByFeature[1].Count != 1 {
 		t.Errorf("ByFeature = %+v, want jpg=3, png=1", sum.ByFeature)
+	}
+}
+
+func TestMemoryListAnalyticsOutboxOmitsPayload(t *testing.T) {
+	s := NewMemoryStore()
+	ctx := context.Background()
+	idx := s.appBySlug["sujiya"]
+	appID := s.apps[idx].ID
+
+	if err := s.EnqueueEvent(ctx, analytics.QueuedEvent{
+		AppID: appID, EventType: "session", DeviceID: "dev-payload",
+		Payload: []byte(`{"secret":true}`),
+		NextAt:  time.Now(),
+	}); err != nil {
+		t.Fatalf("EnqueueEvent: %v", err)
+	}
+
+	items, total, err := s.ListAnalyticsOutbox(ctx, "", 20, 0)
+	if err != nil {
+		t.Fatalf("ListAnalyticsOutbox: %v", err)
+	}
+	if total != 1 || len(items) != 1 {
+		t.Fatalf("total/len = %d/%d, want 1/1", total, len(items))
+	}
+	if items[0].AppSlug != "sujiya" {
+		t.Fatalf("AppSlug = %q, want sujiya", items[0].AppSlug)
+	}
+	if items[0].Payload != nil {
+		t.Errorf("Payload = %s, want nil（列表接口不回传大字段）", items[0].Payload)
 	}
 }
 

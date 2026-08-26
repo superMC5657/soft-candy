@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"soft-candy/internal/analytics"
 	"soft-candy/internal/mail"
 )
 
@@ -32,15 +33,15 @@ const (
 )
 
 type App struct {
-	ID                  int64     `json:"-"`
-	Slug                string    `json:"slug"`
-	Name                string    `json:"name"`
-	Category            string    `json:"category"`
-	Tagline             string    `json:"tagline"`
-	Description         string    `json:"description"`
-	Price               float64   `json:"price"`
-	Accent              string    `json:"accent"`
-	CoverImageURL       string    `json:"coverImageUrl"`
+	ID            int64   `json:"-"`
+	Slug          string  `json:"slug"`
+	Name          string  `json:"name"`
+	Category      string  `json:"category"`
+	Tagline       string  `json:"tagline"`
+	Description   string  `json:"description"`
+	Price         float64 `json:"price"`
+	Accent        string  `json:"accent"`
+	CoverImageURL string  `json:"coverImageUrl"`
 	// DownloadURL 是前台「免费下载」入口地址，不再手填落库：
 	// 公开接口（listApps/getApp）运行时由 app_versions 最新 stable(windows) 版本派生，
 	// 无任何已发布版本时为空（前台隐藏下载按钮）。
@@ -259,4 +260,12 @@ type Store interface {
 	// RetryMail 手动重试 dropped 或尚未进入租约/退避的 pending 邮件；
 	// 不存在、已发送或正在处理中返回 ErrNotFound。
 	RetryMail(ctx context.Context, id int64) error
+
+	// 埋点失败重试队列管理（管理端查看/重试，analytics_outbox 已落库，设计见
+	// docs/tracking-design.md §6.1）。ListAnalyticsOutbox 按状态分页返回排队事件，
+	// status 为空表示全部。
+	ListAnalyticsOutbox(ctx context.Context, status string, limit, offset int) ([]analytics.QueuedEvent, int, error)
+	// RetryAnalyticsEvent 手动重试 dropped 或尚未进入租约/退避的 pending 事件；
+	// 不存在、已投递或正在处理中返回 ErrNotFound。
+	RetryAnalyticsEvent(ctx context.Context, id int64) error
 }

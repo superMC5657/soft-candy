@@ -235,6 +235,8 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `GET` | `/admin/analytics/export?app=&days=` | 导出看板同口径 CSV（totals / daily / byLicense / byVersion / byOS / byArch / byFeature），返回 `text/csv` 附件；未认证 `401`，app 不存在 `404 APP_NOT_FOUND` |
 | `GET` | `/admin/mail/outbox?status=&limit=&offset=` | 邮件持久化队列分页列表，返回 `{ items, total }`；`status` 支持 `pending` / `sent` / `dropped`，空为全部 |
 | `POST` | `/admin/mail/outbox/{id}/retry` | 手动重试 `dropped`，或尚未进入租约/退避的 `pending` 邮件（重置为待发送并清空失败历史）；不存在、已发送或正在处理/退避中 `404 MAIL_NOT_FOUND` |
+| `GET` | `/admin/analytics/outbox?status=&limit=&offset=` | 埋点失败重试队列分页列表（设计见 `docs/tracking-design.md` §6.1），返回 `{ items, total }`；`items` 含 `id` / `appSlug` / `deviceId` / `version` / `status` / `attempts` / `nextAt` / `lastError` 等（不返回 payload 大字段）；`status` 支持 `pending` / `sent` / `dropped`，空为全部 |
+| `POST` | `/admin/analytics/outbox/{id}/retry` | 手动重试 `dropped`，或尚未进入租约/退避的 `pending` 埋点事件（重置为待投递并清空失败历史）；不存在、已落库或正在处理/退避中 `404 ANALYTICS_EVENT_NOT_FOUND` |
 
 退款链说明：渠道退款失败（`502 REFUND_FAILED`）时订单保持原状态不变，可重试；
 mock 渠道下退款为本地状态变更（无真实资金流）。退款会作废 CDK、拉黑激活码并解绑其全部设备

@@ -23,6 +23,7 @@ function logout() {
         <RouterLink to="/admin/licenses" class="admin-nav-item" active-class="is-active">激活授权</RouterLink>
         <RouterLink to="/admin/versions" class="admin-nav-item" active-class="is-active">版本发布</RouterLink>
         <RouterLink to="/admin/analytics" class="admin-nav-item" active-class="is-active">数据看板</RouterLink>
+        <RouterLink to="/admin/analytics-outbox" class="admin-nav-item" active-class="is-active">埋点队列</RouterLink>
         <RouterLink to="/admin/mail" class="admin-nav-item" active-class="is-active">邮件队列</RouterLink>
       </nav>
       <div class="admin-side-foot">

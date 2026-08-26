@@ -132,6 +132,31 @@ CREATE TABLE IF NOT EXISTS tracking_events (
 CREATE INDEX IF NOT EXISTS idx_tracking_events_app_received ON tracking_events(app_id, received_at);
 CREATE INDEX IF NOT EXISTS idx_tracking_events_device ON tracking_events(device_id);
 
+-- 埋点投递失败重试队列（analytics outbox，设计见 docs/tracking-design.md §6.1）。
+-- tracking_events 落库失败时事件先入队立即返回，后台 worker 领取重新投递、失败指数退避；
+-- 进程重启/崩溃不丢排队中事件（区别于早期「落库失败只记日志、无重试」）。
+CREATE TABLE IF NOT EXISTS analytics_outbox (
+    id             BIGSERIAL PRIMARY KEY,
+    app_id         BIGINT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    event_type     TEXT NOT NULL DEFAULT 'session',
+    device_id      TEXT NOT NULL DEFAULT '',
+    license_status TEXT NOT NULL DEFAULT '', -- pro | free
+    version        TEXT NOT NULL DEFAULT '',
+    os             TEXT NOT NULL DEFAULT '',
+    arch           TEXT NOT NULL DEFAULT '',
+    event_at       TIMESTAMPTZ NOT NULL DEFAULT now(), -- 事件发生时间（客户端上报）
+    received_at    TIMESTAMPTZ NOT NULL DEFAULT now(), -- 服务端接收时间
+    payload        JSONB NOT NULL DEFAULT '{}'::jsonb, -- 应用原始负载
+    attempts       INT NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'pending',    -- pending | sent | dropped
+    next_at        TIMESTAMPTZ NOT NULL DEFAULT now(), -- 最早可重试时间（认领租约 + 失败退避）
+    last_error     TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_at        TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_analytics_outbox_pending ON analytics_outbox(status, next_at);
+
 -- 邮件异步发送持久化队列（outbox）。支付回调/补发/退款等路径 Send 先落库立即返回，
 -- 后台 worker 领取发送、失败退避重试；进程重启/崩溃不丢未发邮件（区别于早期内存队列）。
 CREATE TABLE IF NOT EXISTS mail_outbox (
