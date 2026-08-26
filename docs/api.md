@@ -104,7 +104,7 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
   "price": 68,
   "accent": "#FF9F0A",
   "coverImageUrl": "",
-  "downloadUrl": "https://cdn.example.com/apps/sujiya/latest/windows",
+  "downloadUrl": "https://cdn.example.com/sujiya/1.2.10/setup.exe",
   "onSale": true,
   "activationLimit": 2,
   "defaultLicenseLevel": "pro",
@@ -114,6 +114,11 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 
 `onSale` 为上下架标记（`GET /apps` 仅返回在售产品）；`activationLimit` 为单个激活码
 最大可用设备数（下单页展示，默认 2）；`defaultLicenseLevel` 为默认授权等级。
+
+`downloadUrl` 是前台「免费下载」入口地址，**不再手填落库**（2026-08-26 起产品级字段已移除）：
+公开接口运行时由 `app_versions` 最新 `stable` + `windows` 版本派生（同
+`GET /apps/{slug}/latest?platform=windows&channel=stable` 的下载地址），随版本发布自动更新；
+产品尚未发布任何版本时返回空字符串，前台隐藏下载按钮。
 
 `coverImageUrl` 为空时前台用 CSS 自动生成示意窗口占位；`imageUrl` 为空的功能点纯文字展示。
 图片由管理端 `POST /admin/media` 上传（存本地 `UPLOAD_DIR`，经 `/uploads` 静态服务）。

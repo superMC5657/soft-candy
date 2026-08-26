@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -86,9 +87,10 @@ func (s *Server) listApps(c *gin.Context) {
 		s.serverError(c, err)
 		return
 	}
-	// 公开接口不暴露埋点 token（仅管理端可见）
+	// 公开接口不暴露埋点 token（仅管理端可见）；下载入口由版本表最新 stable 派生
 	for i := range apps {
 		apps[i].AnalyticsToken = ""
+		s.fillLatestDownloadURL(c.Request.Context(), &apps[i])
 	}
 	c.JSON(http.StatusOK, apps)
 }
@@ -104,7 +106,25 @@ func (s *Server) getApp(c *gin.Context) {
 		return
 	}
 	app.AnalyticsToken = "" // 公开接口不暴露埋点 token
+	s.fillLatestDownloadURL(c.Request.Context(), app)
 	c.JSON(http.StatusOK, app)
+}
+
+// 前台「免费下载」入口固定指向 windows + stable 的最新版本下载地址：
+// 官网当前一个产品只有一个按钮位（需求 2.26 起不再手填产品级地址）。
+const (
+	storefrontDownloadPlatform = "windows"
+	storefrontDownloadChannel  = "stable"
+)
+
+// fillLatestDownloadURL 用版本表最新 stable 安装包地址填充 App.DownloadURL；
+// 尚无任何发布版本时保持为空（前台隐藏下载按钮）。
+func (s *Server) fillLatestDownloadURL(ctx context.Context, app *store.App) {
+	v, err := s.Store.LatestVersion(ctx, app.Slug, storefrontDownloadPlatform, storefrontDownloadChannel)
+	if err != nil {
+		return // 含 ErrNotFound：该产品尚未发布任何版本
+	}
+	app.DownloadURL = v.DownloadURL
 }
 
 // receiveAnalytics 接收应用会话/行为埋点，并按 appSlug 交给对应的解析组件处理。

@@ -21,7 +21,6 @@ const emptyForm = () => ({
   price: 0,
   accent: '#0071E3',
   coverImageUrl: '',
-  downloadUrl: '',
   onSale: true,
   activationLimit: 2,
   defaultLicenseLevel: 'pro',
@@ -282,10 +281,9 @@ onMounted(load)
         <span>详细描述</span>
         <textarea v-model="form.description" rows="3" placeholder="详情页开头的完整描述"></textarea>
       </label>
-      <label class="full">
-        <span>免费下载地址</span>
-        <input v-model="form.downloadUrl" placeholder="https://…" />
-      </label>
+      <p class="hint download-hint">
+        「免费下载」按钮自动指向最新 stable（Windows）版本安装包，随版本发布自动更新，无需在此配置。
+      </p>
 
       <div class="cover-block">
         <div class="features-head">
@@ -672,6 +670,10 @@ textarea:focus {
 .hint {
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.download-hint {
+  margin-top: 12px;
 }
 
 .form-error {

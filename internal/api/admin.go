@@ -135,7 +135,6 @@ type adminAppReq struct {
 	Price               float64         `json:"price"`
 	Accent              string          `json:"accent"`
 	CoverImageURL       string          `json:"coverImageUrl"`
-	DownloadURL         string          `json:"downloadUrl"`
 	OnSale              bool            `json:"onSale"`
 	ActivationLimit     int             `json:"activationLimit"`
 	DefaultLicenseLevel string          `json:"defaultLicenseLevel"`
@@ -187,7 +186,7 @@ func (a *adminAppReq) toStoreApp() *store.App {
 	app := &store.App{
 		Slug: a.Slug, Name: a.Name, Category: a.Category, Tagline: a.Tagline,
 		Description: a.Description, Price: a.Price, Accent: a.Accent,
-		CoverImageURL: a.CoverImageURL, DownloadURL: a.DownloadURL, OnSale: a.OnSale,
+		CoverImageURL: a.CoverImageURL, OnSale: a.OnSale,
 		ActivationLimit: a.ActivationLimit, DefaultLicenseLevel: a.DefaultLicenseLevel,
 		Features: a.Features,
 	}

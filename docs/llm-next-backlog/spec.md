@@ -140,3 +140,18 @@
 - Memory `featureCounts` 改为按原始 JSON 值解析，只累加 1..9 位十进制数字（含数字字符串），
   累加时钳制到 `MaxInt64`，与 Postgres 语义一致。
 - 新增 Memory 聚合与钳制回归测试，并扩展 PG 集成测试覆盖 null 与数字字符串。
+
+### 前台下载入口自动指向最新 stable（移除产品级手填下载地址，2026-08-26）✅
+
+需求与验收记录见 `.scratch/storefront-download-latest/spec.md`。
+
+- 产品上架页「免费下载地址」手填栏对应 `apps.download_url`，与已有版本发布体系
+  （`app_versions` + stable/beta channel + latest 查询）并存且不被前台消费：
+  手填地址不会随发版自动更新，容易过期/失配。
+- `apps` 表删除 `download_url` 列（含旧库 `ALTER TABLE ... DROP COLUMN IF EXISTS` 迁移），
+  store/admin API/上架页表单同步移除该字段。
+- 公开接口 `GET /api/v1/apps` 与 `GET /api/v1/apps/{slug}` 的 `downloadUrl` 改为运行时取
+  `app_versions` 最新 `stable` + `windows` 版本安装包地址（`fillLatestDownloadURL`），
+  随版本发布自动更新；无任何发布版本时为空，前台隐藏下载按钮。
+- 新增 `TestStorefrontDownloadFromLatestStable`（无版本为空、列表/详情同步派生、
+  beta 与 macos 不混入、新版本自动跟随）；`go test ./...`、PG 集成测试、`npm run build` 全绿。

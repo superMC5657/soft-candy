@@ -447,6 +447,24 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   扩展 `TestPGTrackingSummaryClampsFeatureCounts` 覆盖 null 与数字字符串。
   `go test ./...`、`go vet ./...`、`scripts/deploy/build-release.ps1` 均通过。
 
+### 2.26 ✅ 前台下载入口改为自动指向最新 stable 版本（2026-08-26）
+
+需求与验收记录见 `.scratch/storefront-download-latest/spec.md`。产品上架页的
+「免费下载地址」手填栏与体系内已有的版本发布（stable/beta channel + latest 查询）重复，
+手填地址不会随发版自动更新，容易过期/失配：
+
+- **移除产品级 `download_url`**：`sql/schema.sql` 的 `apps` 表删除 `download_url` 列并加
+  `ALTER TABLE apps DROP COLUMN IF EXISTS download_url` 迁移旧库；store 层
+  `CreateApp`/`UpdateApp`/`queryApps`/种子 SQL、`adminAppReq` 同步移除，上架页删除该输入栏。
+- **前台下载入口由版本表派生**：公开接口 `GET /api/v1/apps` 与 `GET /api/v1/apps/{slug}`
+  返回的 `downloadUrl` 运行时取 `app_versions` 最新 `stable` + `windows` 版本安装包地址
+  （`fillLatestDownloadURL`），随版本发布自动更新；产品未发布任何版本时为空字符串，
+  前台（首页卡片 + 详情页）沿用既有 `v-if="downloadUrl"` 隐藏下载按钮。
+- **文档**：`docs/api.md` §4 产品对象说明同步（downloadUrl 不再手填落库）。
+- **验证**：新增 `TestStorefrontDownloadFromLatestStable`（API 层：无版本为空、
+  列表/详情同步派生、beta 与 macos 不混入、新版本发布后自动跟随）；`go test ./...`、
+  `go vet ./...`、PG 集成测试（`SC_TEST_DATABASE_URL`）、`npm run build` 全绿。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：

@@ -388,7 +388,6 @@ func TestPGUpdateAppFeaturesAndImages(t *testing.T) {
 		t.Fatalf("获取种子应用失败: %v", err)
 	}
 	app.CoverImageURL = "/uploads/cover-test.png"
-	app.DownloadURL = "https://cdn.example.com/apps/jianqiexia/v2"
 	app.Features = []Feature{
 		{Title: "新功能一", Text: "整体替换后的第一个", ImageURL: "/uploads/feat-1.png"},
 		{Title: "新功能二", Text: "整体替换后的第二个"},
@@ -401,8 +400,8 @@ func TestPGUpdateAppFeaturesAndImages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAppBySlug: %v", err)
 	}
-	if got.CoverImageURL != "/uploads/cover-test.png" || got.DownloadURL != app.DownloadURL {
-		t.Errorf("封面/下载地址往返异常: cover=%q download=%q", got.CoverImageURL, got.DownloadURL)
+	if got.CoverImageURL != "/uploads/cover-test.png" {
+		t.Errorf("封面往返异常: cover=%q", got.CoverImageURL)
 	}
 	if len(got.Features) != 2 {
 		t.Fatalf("features 应整体替换为 2 条，得到 %d 条", len(got.Features))

@@ -11,7 +11,6 @@ const localProducts = [
     price: 68,
     accent: '#FF9F0A',
     coverImageUrl: '',
-    downloadUrl: 'https://cdn.example.com/apps/sujiya/latest/windows', // TODO: 替换为 OSS/CDN 真实地址
     features: [
       {
         title: '一键唤起，秒速记录',
@@ -40,7 +39,6 @@ const localProducts = [
     price: 48,
     accent: '#30D158',
     coverImageUrl: '',
-    downloadUrl: 'https://cdn.example.com/apps/jianqiexia/latest/windows', // TODO: 替换为 OSS/CDN 真实地址
     features: [
       {
         title: '复制过的，都还在',

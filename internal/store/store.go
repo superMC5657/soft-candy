@@ -41,6 +41,9 @@ type App struct {
 	Price               float64   `json:"price"`
 	Accent              string    `json:"accent"`
 	CoverImageURL       string    `json:"coverImageUrl"`
+	// DownloadURL 是前台「免费下载」入口地址，不再手填落库：
+	// 公开接口（listApps/getApp）运行时由 app_versions 最新 stable(windows) 版本派生，
+	// 无任何已发布版本时为空（前台隐藏下载按钮）。
 	DownloadURL         string    `json:"downloadUrl"`
 	OnSale              bool      `json:"onSale"`
 	ActivationLimit     int       `json:"activationLimit"`

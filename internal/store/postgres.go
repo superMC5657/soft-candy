@@ -47,10 +47,10 @@ func (s *PostgresStore) seedIfEmpty(ctx context.Context) error {
 	for _, app := range SeedApps {
 		var appID int64
 		err := s.pool.QueryRow(ctx,
-			`INSERT INTO apps (slug, name, category, tagline, description, price, accent, download_url)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+			`INSERT INTO apps (slug, name, category, tagline, description, price, accent)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
 			app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-			app.Price, app.Accent, app.DownloadURL,
+			app.Price, app.Accent,
 		).Scan(&appID)
 		if err != nil {
 			return err
@@ -96,7 +96,7 @@ func (s *PostgresStore) GetAppBySlug(ctx context.Context, slug string) (*App, er
 
 func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any) ([]App, error) {
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		SELECT a.id, a.slug, a.name, a.category, a.tagline, a.description, a.price, a.accent, a.cover_image_url, a.download_url, a.on_sale,
+		SELECT a.id, a.slug, a.name, a.category, a.tagline, a.description, a.price, a.accent, a.cover_image_url, a.on_sale,
 		       a.activation_limit, a.default_license_level, a.analytics_token
 		FROM apps a %s`, where), args...)
 	if err != nil {
@@ -108,7 +108,7 @@ func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any
 	ids := make([]int64, 0)
 	for rows.Next() {
 		var a App
-		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.CoverImageURL, &a.DownloadURL, &a.OnSale, &a.ActivationLimit, &a.DefaultLicenseLevel, &a.AnalyticsToken); err != nil {
+		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.CoverImageURL, &a.OnSale, &a.ActivationLimit, &a.DefaultLicenseLevel, &a.AnalyticsToken); err != nil {
 			return nil, err
 		}
 		a.Features = []Feature{}
@@ -295,10 +295,10 @@ func (s *PostgresStore) insertAppFeatures(ctx context.Context, app *App) error {
 
 func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, cover_image_url, download_url, on_sale, activation_limit, default_license_level, analytics_token)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, cover_image_url, on_sale, activation_limit, default_license_level, analytics_token)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
 		app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-		app.Price, app.Accent, app.CoverImageURL, app.DownloadURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
+		app.Price, app.Accent, app.CoverImageURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
 		app.AnalyticsToken,
 	).Scan(&app.ID)
 	if isUniqueViolation(err) {
@@ -312,11 +312,11 @@ func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 
 func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
-		`UPDATE apps SET name=$2, category=$3, tagline=$4, description=$5, price=$6, accent=$7, cover_image_url=$8, download_url=$9, on_sale=$10,
-		 activation_limit=$11, default_license_level=$12
+		`UPDATE apps SET name=$2, category=$3, tagline=$4, description=$5, price=$6, accent=$7, cover_image_url=$8, on_sale=$9,
+		 activation_limit=$10, default_license_level=$11
 		 WHERE slug=$1 RETURNING id`,
 		app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-		app.Price, app.Accent, app.CoverImageURL, app.DownloadURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
+		app.Price, app.Accent, app.CoverImageURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
 	).Scan(&app.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
