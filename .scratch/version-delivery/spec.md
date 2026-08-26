@@ -18,6 +18,9 @@
 - 管理后台版本发布表单支持下载源选择
 - 公开 `GET /api/v1/apps/{slug}/latest` 返回 `sourceType` + `downloadUrl`
 - e2e 与单元测试覆盖两种下载源
+- **GitHub Release 下载源隐藏上传安装包（2026-08-25）**：下载源选择「GitHub Release」时，
+  管理后台发布表单不再显示「上传安装包」上传控件（上传只属于 `oss_cdn` 场景），避免误传安装包到
+  错误存储
 - **删除已发布版本（2026-08-25）**：管理后台「已发布版本」列表新增删除操作
   - 后端 `DELETE /api/v1/admin/apps/{slug}/versions/{platform}/{channel}/{version}`，按
     app+platform+channel+version 唯一键删除，不存在返回 `404 VERSION_NOT_FOUND`

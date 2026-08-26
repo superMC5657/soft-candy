@@ -163,7 +163,7 @@ onMounted(() => {
             required
           />
         </label>
-        <label>
+        <label v-if="form.sourceType !== 'github'">
           <span>上传安装包</span>
           <div class="upload-row">
             <input
