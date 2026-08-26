@@ -245,16 +245,61 @@ func TestMemoryFeatureDistributionCoercesMalformedValues(t *testing.T) {
 	}
 
 	got := map[string]int64{}
-	for _, c := range featureCounts(events, 0, now.Add(-time.Hour)) {
+	for _, c := range featureCounts(events, 0, now.Add(-time.Hour), map[int64]string{1: "sujiya"}) {
 		got[c.Key] = c.Count
 	}
-	if got["jpg"] != 3 || got["png"] != 8 {
-		t.Fatalf("ByFeature = %+v, want jpg=3, png=8", got)
+	if got["sujiya/jpg"] != 3 || got["sujiya/png"] != 8 {
+		t.Fatalf("ByFeature = %+v, want sujiya/jpg=3, sujiya/png=8", got)
 	}
-	for _, key := range []string{"bad", "negative", "decimal", "nested", "null"} {
+	for _, key := range []string{"sujiya/bad", "sujiya/negative", "sujiya/decimal", "sujiya/nested", "sujiya/null"} {
 		if got[key] != 0 {
 			t.Errorf("ByFeature[%s] = %d, want 0", key, got[key])
 		}
+	}
+}
+
+// TestMemoryFeatureDistributionSplitsByApp 覆盖 byFeature 拆桶口径：全部应用时同名
+// formats 键（如两类产品各自的 "png"）必须按 "appSlug/格式" 拆开，不得跨应用相加；
+// 指定单应用时保持纯格式键。
+func TestMemoryFeatureDistributionSplitsByApp(t *testing.T) {
+	s := NewMemoryStore()
+	ctx := context.Background()
+	sujiyaID := s.apps[s.appBySlug["sujiya"]].ID
+	jianqiexiaID := s.apps[s.appBySlug["jianqiexia"]].ID
+	now := time.Now()
+	events := []TrackingEvent{
+		{AppID: sujiyaID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro",
+			Version: "0.5.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"png":2}}`)},
+		{AppID: jianqiexiaID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free",
+			Version: "0.1.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"png":3,"txt":1}}`)},
+	}
+	for i := range events {
+		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
+			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
+		}
+	}
+
+	sum, err := s.TrackingSummary(ctx, "", 7) // 全部应用
+	if err != nil {
+		t.Fatalf("TrackingSummary: %v", err)
+	}
+	got := map[string]int64{}
+	for _, c := range sum.ByFeature {
+		got[c.Key] = c.Count
+	}
+	if got["sujiya/png"] != 2 || got["jianqiexia/png"] != 3 || got["jianqiexia/txt"] != 1 {
+		t.Fatalf("ByFeature = %+v, want sujiya/png=2, jianqiexia/png=3, jianqiexia/txt=1（同名键跨应用不得相加）", sum.ByFeature)
+	}
+	if got["png"] != 0 {
+		t.Fatalf("ByFeature 出现未拆桶的裸键 png: %+v", sum.ByFeature)
+	}
+
+	one, err := s.TrackingSummary(ctx, "sujiya", 7) // 指定单应用：纯格式键
+	if err != nil {
+		t.Fatalf("TrackingSummary(sujiya): %v", err)
+	}
+	if len(one.ByFeature) != 1 || one.ByFeature[0].Key != "png" || one.ByFeature[0].Count != 2 {
+		t.Fatalf("ByFeature(sujiya) = %+v, want png=2", one.ByFeature)
 	}
 }
 

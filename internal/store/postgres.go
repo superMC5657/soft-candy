@@ -946,8 +946,16 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 	// byFeature：formats 计数来自客户端，须钳制后再入库求和——
 	// 正则先限 9 位数字（超长字符串 cast bigint 会报错），单值天然 ≤ 10 亿，
 	// 最后 LEAST 把总和钳到 int64 上限，防止 SUM(bigint) 扫描进 Go int64 时溢出。
+	// 键按应用拆桶：未指定 app（$2=''）时拼 "appSlug/格式"，避免不同应用的同名
+	// formats 键（如两类产品各自的 "png"）被静默相加；指定 app 时保持纯格式键。
+	featureArgs := []any{start}
+	if appSlug != "" {
+		featureArgs = append(featureArgs, appSlug)
+	} else {
+		featureArgs = append(featureArgs, "")
+	}
 	featureRows, err := s.pool.Query(ctx, `
-		SELECT f.key,
+		SELECT CASE WHEN $2::text = '' THEN a.slug || '/' || f.key ELSE f.key END AS key,
 		       LEAST(SUM(CASE WHEN f.value ~ '^[0-9]{1,9}$' THEN f.value::bigint ELSE 0 END),
 		             9223372036854775807)
 		FROM tracking_events te
@@ -955,8 +963,8 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 		CROSS JOIN LATERAL jsonb_each_text(te.payload -> 'formats') AS f(key, value)
 		WHERE `+featureWhere+` AND te.received_at >= $1 AND te.payload ? 'formats'
 		  AND jsonb_typeof(te.payload -> 'formats') = 'object'
-		GROUP BY f.key
-		ORDER BY 2 DESC`, args...)
+		GROUP BY 1
+		ORDER BY 2 DESC`, featureArgs...)
 	if err != nil {
 		return nil, err
 	}

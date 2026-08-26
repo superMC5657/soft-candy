@@ -507,6 +507,23 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `TestPersistentQueuePreservesReceivedAt`。
 - **验证**：`go test ./internal/analytics ./internal/store ./internal/api` 全绿。
 
+### 2.29 ✅ 埋点看板功能分布按产品隔离（2026-08-27）
+
+评审发现「按图片格式」维度（`byFeature`）把 image-viewer 特有的 `formats` 负载当通用维度聚合：
+未指定 `app`（全部应用）时所有产品的 `payload.formats` 混入同一个列表，不同产品同名格式键会被
+静默相加；且各产品自定义功能维度语义本就不同（image-viewer 是图片格式浏览，速记鸭将来可能是
+创建消息数），放进同一张看板卡片不可比。修复分两层：
+
+- **API 口径（防混加）**：`TrackingSummary` 的 `byFeature` 在未指定 `app` 时键拼为 `appSlug/格式`
+  （如 `image-viewer/jpg`），指定 `app` 时保持纯格式键（如 `jpg`）；Postgres（`CASE` +
+  `GROUP BY 1`）与 Memory（`featureCounts` 增加 `slugByID`）双实现语义一致，全量导出 CSV 亦不再跨产品相加。
+- **展示（隔离产品维度）**：管理端「功能使用分布」卡片仅在选定具体产品时展示该产品自己的
+  功能数据（image-viewer 为图片格式），全部应用时隐藏并提示「各产品功能维度不可比」；
+  卡片标题由「按图片格式」改为通用「功能使用分布」，空态提示「该产品暂未上报功能使用数据」。
+- **验证**：新增 Memory / PG / API 三层拆桶回归用例（两个产品各报同名 `png` 键断言拆开
+  不相加、不出现裸键、单产品时纯键），并更新 PG 全量聚合断言为带前缀键；
+  `go test ./...`、PG 集成测试、`npm run build` 全绿。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：

@@ -199,14 +199,25 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
 
 - `tracking_events` 表：`app_id`（外键级联）/ `event_type` / `device_id` / `license_status` /
   `version` / `os` / `arch` / `event_at` / `received_at` / `payload`（JSONB 原始负载）
+- **存储设计（维持单表）**：所有产品共用一张 `tracking_events`，按 `app_id` + 索引
+  `(app_id, received_at)` 区分与查询，**不按产品分表**——canonical 字段对所有产品统一，
+  全量聚合（看板/导出）直接 `GROUP BY` 无需 `UNION ALL`，新产品接入与迁移零成本；
+  各产品差异由 `payload JSONB` 承载。数据量达到千万级后再演进为 PostgreSQL 分区表
+  （按 `app_id` 或 `received_at` 分区，逻辑查询不变、物理分块存储）。
 - **落库尽力而为**：解析失败返回 502；落库失败只记日志不阻塞客户端（存储故障不应拖累上报）
 - **管理端看板**：`GET /api/v1/admin/analytics/summary?app=&days=`，返回
   概览数字（会话/活跃设备/Pro/Free）、每日趋势（本地自然日、零值补齐）、
-  按授权状态/版本/系统/架构/图片格式分组；前端 `/admin/analytics` 页面展示概览卡片 + 纯 CSS 柱状图 + 分布表。
+  按授权状态/版本/系统/架构分组（通用字段，全部产品可一起比较）；功能使用分布
+  （`byFeature`，来自各产品自定义 payload 字段，当前仅 image-viewer 上报 `formats`）
+  **仅在选定具体产品时展示**——各产品自定义功能维度语义不同（如图片格式 vs 创建消息数），
+  不可跨产品混排，全量视图隐藏该卡片；API 在未指定 `app` 时仍按 `appSlug/格式` 拆桶，
+  防止同名键被相加。前端 `/admin/analytics` 页面展示概览卡片 + 纯 CSS 柱状图 + 分布表。
 - **导出（2026-08-26 补齐）**：`GET /api/v1/admin/analytics/export?app=&days=` 按看板同口径导出 CSV，
   前端「导出 CSV」按钮直接下载。
 - **看板契约与窗口**：API 返回 camelCase JSON（`appSlug` / `days` / `totals` / `daily` /
-  `byLicense` / `byVersion` / `byOS` / `byArch` / `byFeature`，数组元素为 `date`+`sessions` 或 `key`+`count`）；
+  `byLicense` / `byVersion` / `byOS` / `byArch` / `byFeature`，数组元素为 `date`+`sessions` 或 `key`+`count`，
+  `byFeature` 键为 `appSlug/格式`（未指定 `app` 时，防跨产品同名键相加）或纯格式名（指定 `app` 时）；
+  管理端仅在选定具体 `app` 时展示 `byFeature`，全量视图隐藏）；
   概览、趋势与分组统一从本地自然日窗口（今天零点往前 `days-1` 天）起算，避免滚动窗口口径不一致
 - **埋点鉴权与限流（2026-08-25 随邮件队列一起补齐）**：管理后台产品列表「埋点 Token」按钮
   生成 32 字节随机 hex token（`POST /admin/apps/{slug}/analytics-token`），存储于

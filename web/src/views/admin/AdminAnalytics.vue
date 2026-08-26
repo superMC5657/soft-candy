@@ -176,20 +176,31 @@ async function downloadCsv() {
           </table>
         </div>
 
-        <div class="table-card">
-          <h2>按图片格式</h2>
+        <div class="table-card" v-if="slug">
+          <h2>功能使用分布</h2>
+          <p class="card-hint">
+            仅展示当前所选产品的自定义功能数据（image-viewer 为图片格式浏览），
+            不与其他产品混排。
+          </p>
           <table>
             <thead>
-              <tr><th>格式</th><th class="num">浏览次数</th></tr>
+              <tr><th>功能</th><th class="num">使用次数</th></tr>
             </thead>
             <tbody>
               <tr v-for="row in summary.byFeature" :key="row.key">
                 <td>{{ row.key }}</td>
                 <td class="num">{{ fmtCount(row.count) }}</td>
               </tr>
-              <tr v-if="summary.byFeature.length === 0"><td colspan="2" class="empty">暂无数据</td></tr>
+              <tr v-if="summary.byFeature.length === 0"><td colspan="2" class="empty">该产品暂未上报功能使用数据</td></tr>
             </tbody>
           </table>
+        </div>
+        <div v-else class="table-card">
+          <h2>功能使用分布</h2>
+          <p class="filter-hint" style="padding: 0.5rem 0">
+            各产品上报的功能数据维度不同（如 image-viewer 为图片格式浏览，速记鸭可能为创建消息数），
+            不可放在一起比较，仅在选择具体产品后展示。
+          </p>
         </div>
       </div>
     </template>
@@ -251,6 +262,13 @@ async function downloadCsv() {
 .filter-hint {
   font-size: 13px;
   color: var(--text-secondary);
+  padding-bottom: 10px;
+}
+
+.card-hint {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: -6px;
   padding-bottom: 10px;
 }
 

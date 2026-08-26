@@ -833,13 +833,19 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 	sum.ByVersion = countBy(func(e TrackingEvent) string { return e.Version })
 	sum.ByOS = countBy(func(e TrackingEvent) string { return e.OS })
 	sum.ByArch = countBy(func(e TrackingEvent) string { return e.Arch })
-	sum.ByFeature = featureCounts(s.trackingEvents, appID, start)
+	slugByID := map[int64]string{}
+	for _, a := range s.apps {
+		slugByID[a.ID] = a.Slug
+	}
+	sum.ByFeature = featureCounts(s.trackingEvents, appID, start, slugByID)
 	return &sum, nil
 }
 
-// featureCounts 从 image-viewer 原始负载的 formats 字段统计功能使用分布；
-// 其它应用未提供该字段时返回空切片，不影响通用聚合。
-func featureCounts(events []TrackingEvent, appID int64, start time.Time) []CountBy {
+// featureCounts 从各应用原始负载的 formats 字段统计功能使用分布；指定 app（appID != 0）
+// 时仅统计该应用且键不拼前缀；全部应用（appID == 0）时键拼为 "appSlug/格式"，避免不同
+// 应用的同名 formats 键被静默相加（与 Postgres 的 CASE 拆桶语义一致）。其它应用未提供
+// 该字段时返回空切片，不影响通用聚合。
+func featureCounts(events []TrackingEvent, appID int64, start time.Time, slugByID map[int64]string) []CountBy {
 	counts := map[string]int64{}
 	for _, e := range events {
 		if appID != 0 && e.AppID != appID {
@@ -865,7 +871,15 @@ func featureCounts(events []TrackingEvent, appID int64, start time.Time) []Count
 			if key == "" {
 				key = "(unknown)"
 			}
-			counts[key] = addFeatureCount(counts[key], n)
+			k := key
+			if appID == 0 {
+				slug := slugByID[e.AppID]
+				if slug == "" {
+					slug = "app#" + strconv.FormatInt(e.AppID, 10)
+				}
+				k = slug + "/" + key
+			}
+			counts[k] = addFeatureCount(counts[k], n)
 		}
 	}
 	out := make([]CountBy, 0, len(counts))

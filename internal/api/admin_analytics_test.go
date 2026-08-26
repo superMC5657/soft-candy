@@ -193,6 +193,20 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 		}
 	}
 
+	// 全部应用（不传 app）时 byFeature 按 appSlug 拆桶，同名格式键不得跨应用相加
+	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/summary?days=7", token, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("summary(all) status=%d body=%s", res.Code, res.Body.String())
+	}
+	var all store.TrackingSummary
+	if err := json.Unmarshal(res.Body.Bytes(), &all); err != nil {
+		t.Fatalf("decode summary(all): %v", err)
+	}
+	if len(all.ByFeature) != 2 || all.ByFeature[0].Key != "sujiya/jpg" || all.ByFeature[0].Count != 2 ||
+		all.ByFeature[1].Key != "sujiya/png" || all.ByFeature[1].Count != 1 {
+		t.Errorf("ByFeature(all) = %+v, want sujiya/jpg=2, sujiya/png=1（全部应用拆桶）", all.ByFeature)
+	}
+
 	// 不存在的应用 → 404
 	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/summary?app=no-such-app", token, nil)
 	if res.Code != http.StatusNotFound {
