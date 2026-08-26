@@ -48,10 +48,10 @@ func main() {
 	mailSender := initMailSender(cfg)
 	// 异步发信队列：Send 只入队立即返回，worker 发送 + 失败指数退避重试，
 	// 支付回调/补发/退款不再被 SMTP 阻塞。
-	// postgres 模式走持久化队列（先落库 mail_outbox，进程重启不丢未发邮件）；
-	// memory 模式走内存队列（本地联调，持久化无意义）。
-	if ps, ok := st.(*store.PostgresStore); ok {
-		mailSender = mail.NewPersistentQueue(mailSender, ps, mail.QueueConfig{})
+	// 存储实现支持 Outbox 时走持久化队列：postgres 落库 mail_outbox 不丢邮件，
+	// memory 也复用同一队列语义便于管理端联调（重启即丢）。
+	if outbox, ok := st.(mail.Outbox); ok {
+		mailSender = mail.NewPersistentQueue(mailSender, outbox, mail.QueueConfig{})
 	} else {
 		mailSender = mail.NewQueue(mailSender, mail.QueueConfig{})
 	}

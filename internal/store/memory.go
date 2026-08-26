@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"soft-candy/internal/mail"
 )
 
 // MemoryStore 仅用于本地联调（STORE_DRIVER=memory），数据不持久化。
@@ -24,6 +26,8 @@ type MemoryStore struct {
 	activations    []Activation
 	versions       []Version
 	trackingEvents []TrackingEvent
+	mailOutbox     []mail.QueuedMail
+	mailOutboxSeq  int64
 	nextID         int64
 }
 
@@ -858,4 +862,130 @@ func featureCounts(events []TrackingEvent, appID int64, start time.Time) []Count
 		}
 	}
 	return out
+}
+
+// Enqueue 落库一封待发邮件（Memory 联调实现，重启即丢）。
+func (s *MemoryStore) Enqueue(_ context.Context, m mail.QueuedMail) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mailOutboxSeq++
+	m.ID = s.mailOutboxSeq
+	m.Status = "pending"
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = time.Now()
+	}
+	s.mailOutbox = append(s.mailOutbox, m)
+	return nil
+}
+
+// ClaimDue 原子领取到期邮件并把 next_at 推进为租约，语义与 Postgres 实现一致。
+func (s *MemoryStore) ClaimDue(_ context.Context, now time.Time, limit int, lease time.Duration) ([]mail.QueuedMail, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 1
+	}
+	out := []mail.QueuedMail{}
+	for i := range s.mailOutbox {
+		if len(out) >= limit {
+			break
+		}
+		m := &s.mailOutbox[i]
+		if m.Status == "pending" && !m.NextAt.After(now) {
+			out = append(out, *m)
+			m.NextAt = now.Add(lease)
+		}
+	}
+	return out, nil
+}
+
+// MarkSent 标记邮件已成功发送。
+func (s *MemoryStore) MarkSent(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.mailOutbox {
+		if s.mailOutbox[i].ID == id {
+			now := time.Now()
+			s.mailOutbox[i].Status = "sent"
+			s.mailOutbox[i].SentAt = &now
+			s.mailOutbox[i].LastError = ""
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+// MarkFailed 记录一次发送失败；dropped 为 true 时置为终态，否则保持 pending 等待重试。
+func (s *MemoryStore) MarkFailed(_ context.Context, id int64, attempts int, nextAt time.Time, dropped bool, errMsg string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.mailOutbox {
+		if s.mailOutbox[i].ID == id {
+			m := &s.mailOutbox[i]
+			m.Attempts = attempts
+			m.NextAt = nextAt
+			m.LastError = errMsg
+			m.Status = "pending"
+			if dropped {
+				m.Status = "dropped"
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+// ListMailOutbox 按状态分页返回邮件队列（status 为空返回全部）。
+func (s *MemoryStore) ListMailOutbox(_ context.Context, status string, limit, offset int) ([]mail.QueuedMail, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	filtered := []mail.QueuedMail{}
+	for i := len(s.mailOutbox) - 1; i >= 0; i-- { // 新邮件在前
+		m := s.mailOutbox[i]
+		if status != "" && m.Status != status {
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	total := len(filtered)
+	if offset >= total {
+		return []mail.QueuedMail{}, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return filtered[offset:end], total, nil
+}
+
+// RetryMail 手动重试邮件：dropped 随时可重试；pending 仅在未被 worker 认领
+//（next_at 未进入租约或退避）时允许重试；已发送、不存在或正在处理中返回 ErrNotFound。
+func (s *MemoryStore) RetryMail(_ context.Context, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for i := range s.mailOutbox {
+		m := &s.mailOutbox[i]
+		if m.ID != id {
+			continue
+		}
+		if m.Status != "pending" && m.Status != "dropped" {
+			return ErrNotFound
+		}
+		if m.Status == "pending" && m.NextAt.After(now) {
+			return ErrNotFound
+		}
+		m.Status = "pending"
+		m.Attempts = 0
+		m.NextAt = now
+		m.LastError = ""
+		return nil
+	}
+	return ErrNotFound
 }

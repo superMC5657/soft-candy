@@ -7,12 +7,16 @@ import (
 
 // QueuedMail 是持久化邮件队列中的一封待发邮件。
 type QueuedMail struct {
-	ID       int64     // Outbox 主键，用于 MarkSent / MarkFailed 定位
-	To       string
-	Subject  string
-	Body     string
-	Attempts int       // 已尝试次数（不含当前这次）
-	NextAt   time.Time // 最早可发送时间；失败退避由它表达
+	ID        int64      `json:"id"` // Outbox 主键，用于 MarkSent / MarkFailed 定位
+	To        string     `json:"to"`
+	Subject   string     `json:"subject"`
+	Body      string     `json:"body"`
+	Attempts  int        `json:"attempts"`  // 已尝试次数（不含当前这次）
+	Status    string     `json:"status"`    // pending | sent | dropped
+	NextAt    time.Time  `json:"nextAt"`    // 最早可发送时间；失败退避由它表达
+	LastError string     `json:"lastError"` // 最近一次失败原因
+	CreatedAt time.Time  `json:"createdAt"`
+	SentAt    *time.Time `json:"sentAt,omitempty"`
 }
 
 // Outbox 是邮件队列的持久化抽象（共识第 5 节邮件队列演进）：

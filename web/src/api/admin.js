@@ -129,3 +129,10 @@ export async function exportAnalytics(app, days) {
   a.remove()
   URL.revokeObjectURL(url)
 }
+
+// 邮件持久化队列
+export function listMailOutbox({ status = '', limit = 20, offset = 0 } = {}) {
+  const qs = new URLSearchParams({ status, limit: String(limit), offset: String(offset) })
+  return request('GET', `/api/v1/admin/mail/outbox?${qs}`)
+}
+export const retryMail = (id) => request('POST', `/api/v1/admin/mail/outbox/${id}/retry`)

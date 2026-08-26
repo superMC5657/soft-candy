@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"soft-candy/internal/mail"
 )
 
 var (
@@ -247,4 +249,11 @@ type Store interface {
 	RecordTrackingEvent(ctx context.Context, e *TrackingEvent) error
 	// TrackingSummary 聚合埋点看板数据；appSlug 为空统计全部应用，days 为自然日窗口。
 	TrackingSummary(ctx context.Context, appSlug string, days int) (*TrackingSummary, error)
+
+	// 邮件持久化队列管理（管理端查看/重试，mail_outbox 已落库）。
+	// ListMailOutbox 按状态分页返回邮件，status 为空表示全部。
+	ListMailOutbox(ctx context.Context, status string, limit, offset int) ([]mail.QueuedMail, int, error)
+	// RetryMail 手动重试 dropped 或尚未进入租约/退避的 pending 邮件；
+	// 不存在、已发送或正在处理中返回 ErrNotFound。
+	RetryMail(ctx context.Context, id int64) error
 }
