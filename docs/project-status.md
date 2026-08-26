@@ -11,7 +11,7 @@
 | `README.md` | 仓库总览：定位、功能、技术栈、快速开始、配置、测试、构建、文档索引（2026-08-23 补写） |
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
-| `docs/tracking-design.md` | 应用埋点上报与解析设计（接收 + canonical 落库 + 管理端看板已实现；鉴权/重试/导出未做） |
+| `docs/tracking-design.md` | 应用埋点上报与解析设计（接收 + canonical 落库 + 管理端看板 + 鉴权限流 + 导出 + 失败重试队列已实现） |
 | `docs/api-for-app/` | **应用接入文档目录**（给需要上架到软糖铺的桌面应用，框架不限）：`README.md` 接入总览与上架准备、`client-license.md` 授权激活/续验/注销、`client-update.md` 检查更新、`client-analytics.md` 埋点上报 |
 | `docs/api.md` | API 契约（订单、支付、产品、管理后台；客户端接口为索引，细节在 `docs/api-for-app/`） |
 | ~~`docs/授权后端-Go多应用多Key方案.md`~~ | 方案文档已在 Ed25519 后端实现完成时删除（161d8ee），实现以代码与 `docs/api-for-app/client-license.md` 为准 |
@@ -601,8 +601,8 @@ go build -o .dev/backend.exe .
   首个客户端（看图王）会话统计真实上报（见 2.16）、canonical event 落库 `tracking_events` +
   管理端数据看板（见 2.18）、per-app token 埋点鉴权与频率限制（见 2.19）、
   落库失败重试队列 analytics_outbox（见 2.27）
-- 未完成：Web/Wails SDK、外部平台导出、
-  更丰富看板维度（留存 / 功能使用分布）
+- 未完成：更丰富看板维度（留存分析）；~~Web/Wails SDK、外部平台导出~~（已明确不做，
+  见 4.7：客户端直接按 `docs/api-for-app/client-analytics.md` 协议上报，埋点仅服务本店看板）
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~
 
@@ -619,6 +619,8 @@ go build -o .dev/backend.exe .
 | 7 天无理由退货 | 虚拟商品，人工特殊退款已覆盖 |
 | 商店桌面客户端（wails 打包前台） | 架构预留，不进 MVP |
 | 代码签名 | 证书采购后，消除 SmartScreen 警告 |
+| Web/Wails 埋点 SDK | 客户端按 `docs/api-for-app/client-analytics.md` 协议直接 HTTP 上报（image-viewer 已按此接入），不再封装 SDK |
+| 外部平台 / Webhook 埋点投递（外部 Sink） | 埋点仅服务本店管理看板（`tracking_events` + 看板 + 失败重试队列），无第三方分析诉求 |
 
 ### 4.8 大模型下一步候选清单（2026-08-26 A 类已落地）
 

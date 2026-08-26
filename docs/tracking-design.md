@@ -170,7 +170,12 @@ server.Analytics.Register("my-app", &MyAppComponent{})
   `.scratch/analytics-dashboard/spec.md`）
 - ✅ per-app token 埋点鉴权与频率限制（见 §6.1；服务端字段校验随组件解析实现）
 - ✅ 本地队列和失败重试（analytics_outbox，见 §6.1；落库失败入队、worker 退避重试、管理端查看/重试）
-- 增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook
+- ~~增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook~~（明确不做，见本仓库
+  `docs/project-status.md` §4.7：埋点仅服务本店管理看板，不向第三方分析平台投递）
+
+> 已确认不再纳入的演进项：**Web/Wails 埋点 SDK**（客户端按 `docs/api-for-app/client-analytics.md`
+> 协议直接 HTTP 上报即可，image-viewer 已按此接入，见 §2.16）与**外部 Sink 投递**
+> （外部分析平台 / Webhook）。后续埋点演进只剩看板侧维度增强（留存分析）。
 
 ## 6.1 落库/看板与失败重试队列（2026-08-27 已实现 ✅）
 
