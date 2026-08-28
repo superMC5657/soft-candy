@@ -141,7 +141,7 @@ soft-candy/
 | [docs/adr/](docs/adr/) | 架构决策记录：授权、邮件 outbox、埋点、单二进制部署 |
 | [docs/project-status.md](docs/project-status.md) | 项目状态单一入口：已完成/规划中工作、本地环境搭建 |
 | [docs/api.md](docs/api.md) | 商店前后端 API 契约 |
-| [docs/api-for-app/](docs/api-for-app/) | 上架应用（桌面客户端，框架不限）接入文档：激活授权、检查更新、埋点上报；首个接入方看图王 image-viewer 已实测 |
+| [docs/api-for-app/soft-candy-integration-guide.md](docs/api-for-app/soft-candy-integration-guide.md) | 上架应用（桌面客户端，框架不限）接入指南（单文件自包含，可直接发给接入方 / AI 编码助手）：授权激活、埋点上报、检查更新；首个接入方看图王 image-viewer 已实测 |
 | [docs/tracking-design.md](docs/tracking-design.md) | 埋点上报与解析设计 |
 | [docs/frontend-design.md](docs/frontend-design.md) | 前端设计：设计令牌、信息架构、各页说明 |
 | [docs/design/](docs/design/) | UI 草图（首页 / 详情 / 下单流程） |

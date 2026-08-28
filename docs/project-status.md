@@ -12,9 +12,9 @@
 | `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
 | `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
 | `docs/tracking-design.md` | 应用埋点上报与解析设计（接收 + canonical 落库 + 管理端看板 + 鉴权限流 + 导出 + 失败重试队列已实现） |
-| `docs/api-for-app/` | **应用接入文档目录**（给需要上架到软糖铺的桌面应用，框架不限）：`README.md` 接入总览与上架准备、`client-license.md` 授权激活/续验/注销、`client-update.md` 检查更新、`client-analytics.md` 埋点上报 |
+| `docs/api-for-app/soft-candy-integration-guide.md` | **应用接入指南**（给需要上架到软糖铺的桌面应用，框架不限；2026-08-28 起合并为单文件自包含文档，文件名自明，可直接复制给接入方 / AI 编码助手实施）：0 使用说明 → 1 接入总览与上架前对齐事项 → 2 通用约定 → 3 授权激活/续验/注销 → 4 埋点上报 → 5 检查更新 → 6 image-viewer 参考实现 → 7 接入清单；2026-08-28 之前的 client-license.md / client-update.md / client-analytics.md 三文件结构已并入（见 2.31，旧文件仍在 git 历史） |
 | `docs/api.md` | API 契约（订单、支付、产品、管理后台；客户端接口为索引，细节在 `docs/api-for-app/`） |
-| ~~`docs/授权后端-Go多应用多Key方案.md`~~ | 方案文档已在 Ed25519 后端实现完成时删除（161d8ee），实现以代码与 `docs/api-for-app/client-license.md` 为准 |
+| ~~`docs/授权后端-Go多应用多Key方案.md`~~ | 方案文档已在 Ed25519 后端实现完成时删除（161d8ee），实现以代码与 `docs/api-for-app/`（授权章节）为准 |
 | `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
 | `docker-compose.yml` | 本地开发 PostgreSQL |
 | `scripts/` | 开发辅助（`dev.ps1` 一键启停环境、TOTP 动态码打印、管理端 e2e 验证脚本） |
@@ -550,6 +550,29 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 - **评审修复**：Memory / Postgres 零 cohort 行原先一个返回已到期 "0 / 0.0%" 观察点、一个返回空数组；
   现 `retentionPoints` 对 `cohortSize <= 0` 统一返回空 `retention`，并补 `TestRetentionPointsZeroCohortIsEmpty`
   与两个 store 级 parity 断言
+
+### 2.31 ✅ 应用接入文档整理合并为单文件外发指南（2026-08-28）
+
+`docs/api-for-app/` 原为 4 个文件（README 总览 + client-license / client-update / client-analytics），
+通用约定、image-viewer 接入方说明、内部文档引用在多个文件间重复，且内部引用（`docs/api.md`、
+`docs/tracking-design.md`、`docs/project-status.md`、内部仓库路径）不适合直接发给外部接入方。
+整理合并为**单文件自包含接入指南** `docs/api-for-app/soft-candy-integration-guide.md`
+（不沿用 README.md 命名避免与仓库内目录说明歧义；文件名自明，复制到接入方仓库后可交由
+开发者或 AI 编码助手直接实施），按它即可快速完成授权 + 埋点 + 检查更新接入：
+
+- **结构**：0 如何使用本文档（给接入方与 AI 编码助手：接入前参数收集表 / 实施顺序 /
+  行为约定与契约约束）→ 1 接入总览与上架前对齐事项 → 2 通用约定（唯一一份）→ 3 授权激活
+  （基本概念 / activate / verify / deactivate / 离线验签 JWT claims / 推荐流程 / 关键提醒）→
+  4 埋点上报（请求 / 鉴权 / 负载示例 / 错误码 / 行为约定）→ 5 检查更新 →
+  6 image-viewer 参考实现（去除内部路径，保留客户端配置字段与授权模块行为要点）→
+  7 接入检查清单（新增，对外发布前逐项确认）。
+- **去冗余**：通用约定（Base URL / 错误结构 / JSON）只写一次；接口契约、错误码、行为约定
+  全部保留无删减；内部实现细节中性化（如埋点解析组件仅保留「自定义负载需先与软糖铺约定
+  解析方式」的对接方视角表述）。
+- **文件变更**：删除 `client-license.md` / `client-analytics.md` / `client-update.md`
+  （内容已并入，git 历史可查）；根 `README.md` 与 `docs/api.md` §4.1、§7、
+  `docs/tracking-design.md` 的活引用改为指向合并后文档的对应章节；
+  `CONTEXT.md` 引用目录路径不变仍有效；历史条目中的旧文件名引用保留不改史实。
 
 ## 3. 当前本地运行方式
 

@@ -174,8 +174,8 @@ server.Analytics.Register("my-app", &MyAppComponent{})
 - ~~增加 Sink 层，投递到 PostgreSQL、外部分析平台或 Webhook~~（明确不做，见本仓库
   `docs/project-status.md` §4.7：埋点仅服务本店管理看板，不向第三方分析平台投递）
 
-> 已确认不再纳入的演进项：**Web/Wails 埋点 SDK**（客户端按 `docs/api-for-app/client-analytics.md`
-> 协议直接 HTTP 上报即可，image-viewer 已按此接入，见 §2.16）与**外部 Sink 投递**
+> 已确认不再纳入的演进项：**Web/Wails 埋点 SDK**（客户端按 `docs/api-for-app/soft-candy-integration-guide.md`
+> 第 4 节埋点协议直接 HTTP 上报即可，image-viewer 已按此接入，见 §2.16）与**外部 Sink 投递**
 > （外部分析平台 / Webhook）。看板侧维度增强（留存分析，见 §6.1）已落地；
 > 后续埋点演进只剩新客户端接入各自的解析组件与按需新增维度。
 

@@ -26,5 +26,5 @@
 
 - 需求共识：`docs/consensus.md`
 - 项目状态：`docs/project-status.md`
-- API 契约：`docs/api.md` 与 `docs/api-for-app/`
+- API 契约：`docs/api.md` 与 `docs/api-for-app/soft-candy-integration-guide.md`
 - 架构决策：`docs/adr/`

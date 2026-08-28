@@ -128,15 +128,15 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 ## 4.1 客户端接口（检查更新 / 授权 / 埋点）
 
 以下端点供上架到软糖铺的桌面应用（框架不限，如 Tauri / wails）调用，**完整请求 / 响应 / 错误码与客户端
-行为约定已移至 `docs/api-for-app/`**（应用接入文档目录）：
+行为约定已移至 `docs/api-for-app/soft-candy-integration-guide.md`**（应用接入指南，单文件自包含，可直接发给接入方）：
 
 | 端点 | 说明 | 接入文档 |
 |---|---|---|
-| `GET /api/v1/apps/{slug}/latest?platform=&channel=` | 检查更新：返回该平台+通道下号最大版本（纯数字分段版本号），无版本 `404 VERSION_NOT_FOUND` | `docs/api-for-app/client-update.md` |
-| `POST /api/v1/apps/{slug}/activate` | 激活：激活码 + 购买邮箱双凭证，返回 Ed25519 签名 JWT | `docs/api-for-app/client-license.md` |
-| `POST /api/v1/apps/{slug}/verify` | 在线续验：验签旧令牌并签发新令牌延长离线宽限期 | `docs/api-for-app/client-license.md` |
-| `POST /api/v1/apps/{slug}/deactivate` | 注销激活：解绑设备并释放可用次数，幂等 | `docs/api-for-app/client-license.md` |
-| `POST /api/v1/apps/{slug}/analytics` | 埋点上报：按 appSlug 分发给 `internal/analytics` 注册组件，canonical event 落库 `tracking_events`；产品配置 token 后须带 `Authorization: Bearer <token>`（401），单产品单 IP 每分钟限 60 次（429） | `docs/api-for-app/client-analytics.md` |
+| `GET /api/v1/apps/{slug}/latest?platform=&channel=` | 检查更新：返回该平台+通道下号最大版本（纯数字分段版本号），无版本 `404 VERSION_NOT_FOUND` | `docs/api-for-app/soft-candy-integration-guide.md`（第 5 节） |
+| `POST /api/v1/apps/{slug}/activate` | 激活：激活码 + 购买邮箱双凭证，返回 Ed25519 签名 JWT | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
+| `POST /api/v1/apps/{slug}/verify` | 在线续验：验签旧令牌并签发新令牌延长离线宽限期 | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
+| `POST /api/v1/apps/{slug}/deactivate` | 注销激活：解绑设备并释放可用次数，幂等 | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
+| `POST /api/v1/apps/{slug}/analytics` | 埋点上报：按 appSlug 分发给 `internal/analytics` 注册组件，canonical event 落库 `tracking_events`；产品配置 token 后须带 `Authorization: Bearer <token>`（401），单产品单 IP 每分钟限 60 次（429） | `docs/api-for-app/soft-candy-integration-guide.md`（第 4 节） |
 
 JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/iat/exp`，
 由对应应用对应等级的 Ed25519 私钥签名；`email` 为购买邮箱（规范化小写），激活与续验的双凭证之一。
@@ -212,7 +212,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `POST` | `/admin/apps` | 新增产品（slug 小写字母数字连字符 2-32 位；重复 `409 DUPLICATE_SLUG`） |
 | `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架、激活次数与默认授权等级；slug 不可改） |
 | `DELETE` | `/admin/apps/{slug}` | 物理删除产品（功能点/授权等级/版本级联清理）；已有订单或激活码引用时 `409 APP_HAS_ORDERS`，保留交易审计 |
-| `POST` | `/admin/apps/{slug}/analytics-token` | 生成/重置产品的埋点上报鉴权 token（32 字节随机 hex，旧 token 立即失效），返回 `{ slug, analyticsToken }`；客户端上报须带 `Authorization: Bearer <token>`（见 `docs/api-for-app/client-analytics.md`） |
+| `POST` | `/admin/apps/{slug}/analytics-token` | 生成/重置产品的埋点上报鉴权 token（32 字节随机 hex，旧 token 立即失效），返回 `{ slug, analyticsToken }`；客户端上报须带 `Authorization: Bearer <token>`（见 `docs/api-for-app/soft-candy-integration-guide.md` 第 4 节） |
 | `POST` | `/admin/media` | 上传图片（multipart 字段 `file`）：嗅探限 PNG/JPEG/WebP/GIF，≤5MB，返回 `201 { "url": "/uploads/apps/<随机名>" }`；封面与功能点配图先上传拿 URL 再随产品提交 |
 | `POST` | `/admin/binaries` | 上传安装包（multipart 字段 `file`，≤2GB），按 `STORAGE_DRIVER` 写本地 `/uploads/binaries/` 或 OSS，返回 `201 { "url": "<downloadUrl>" }`；供版本发布表单先上传再发布 |
 | `GET` | `/admin/orders?status=&email=&limit=&offset=` | 订单分页列表，返回 `{ orders, total }` |
