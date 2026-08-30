@@ -674,6 +674,29 @@ zffmpeg 客户端已按接入指南真实上报，服务端日志能看到 paylo
 - 文档：`docs/api.md`（license-level 请求体与 JWT exp 说明）、集成指南 3.4 离线策略建议
   （不再写死 30 天，提醒以 `expiresAt` 为准）同步。
 
+### 2.38 ✅ 修复 activations.last_seen_at：插入即 NULL + verify 不刷新（2026-08-31）
+
+**现象**：zffmpeg 在管理端「设备绑定」页的最近在线时间（lastSeenAt）始终为空，image-viewer 却正常显示。
+
+**根因（两个叠加，与渠道无关）**：
+
+- `last_seen_at TIMESTAMPTZ` 可空且无默认值，Postgres `BindDevice` 首次绑定的 INSERT 只写
+  `(cdk_id, device_id)` → **新激活行落库即 NULL**；memory store 却在插入时写入 now，两套实现
+  不一致，单测掩盖了问题。只有同设备**再次 activate** 走已绑定分支的 UPDATE 才会填上——
+  image-viewer 有重复激活行为所以有值，zffmpeg 只激活一次后全走 verify，于是永远 NULL。
+- verify（在线续验）对 activations 只读不写，成功续验也不刷新 last_seen_at。
+
+**修复**：
+
+- Schema：`last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()`，存量库三条幂等迁移
+  （SET DEFAULT → 回填 `last_seen_at = activated_at` → SET NOT NULL）。
+- Postgres `BindDevice` INSERT 显式写 `last_seen_at = now()`，与 memory store 对齐。
+- 新增 `Store.TouchActivation`（UPDATE last_seen_at = now()，0 行返回 ErrNotFound），
+  verify 验签/双凭证/CDK 校验全通过后调用，替代原 `GetActivation` 只读检查（一条 SQL
+  同时完成绑定校验 + 刷新）；activate 路径不变。
+- 测试：store 层覆盖首次绑定非空 / Touch 刷新 / 未绑定 ErrNotFound；API 层断言 verify
+  刷新 LastSeenAt。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：

@@ -634,6 +634,20 @@ func (s *MemoryStore) BindDevice(_ context.Context, cdkID int64, deviceID string
 	return true, nil
 }
 
+// TouchActivation 刷新设备最近在线时间；未绑定时返回 ErrNotFound。
+func (s *MemoryStore) TouchActivation(_ context.Context, cdkID int64, deviceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.activations {
+		if s.activations[i].CDKID == cdkID && s.activations[i].DeviceID == deviceID {
+			now := time.Now()
+			s.activations[i].LastSeenAt = &now
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 func (s *MemoryStore) GetActivation(_ context.Context, cdkID int64, deviceID string) (*Activation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

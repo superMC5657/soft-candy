@@ -93,9 +93,14 @@ CREATE TABLE IF NOT EXISTS activations (
     cdk_id      BIGINT NOT NULL REFERENCES cdks(id) ON DELETE CASCADE,
     device_id   TEXT NOT NULL,
     activated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_seen_at TIMESTAMPTZ,
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(), -- 最近一次成功激活/在线续验时间
     UNIQUE (cdk_id, device_id)
 );
+
+-- 存量库：last_seen_at 曾为可空且首次绑定不写入（插入即 NULL），补默认值并回填
+ALTER TABLE activations ALTER COLUMN last_seen_at SET DEFAULT now();
+UPDATE activations SET last_seen_at = activated_at WHERE last_seen_at IS NULL;
+ALTER TABLE activations ALTER COLUMN last_seen_at SET NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_activations_device ON activations(device_id);
 CREATE INDEX IF NOT EXISTS idx_activations_cdk ON activations(cdk_id);

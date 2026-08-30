@@ -299,6 +299,8 @@ type Store interface {
 	DeleteLicenseLevel(ctx context.Context, id int64) error
 	BindDevice(ctx context.Context, cdkID int64, deviceID string) (bool, error)
 	GetActivation(ctx context.Context, cdkID int64, deviceID string) (*Activation, error)
+	// TouchActivation 刷新设备最近在线时间（last_seen_at）；未绑定时返回 ErrNotFound。
+	TouchActivation(ctx context.Context, cdkID int64, deviceID string) error
 	ListActivationsByCDK(ctx context.Context, cdkID int64) ([]Activation, error)
 	// ListRecentActivations 返回某应用最近的激活记录（按激活时间倒序，最多 limit 条）。
 	ListRecentActivations(ctx context.Context, appSlug string, limit int) ([]Activation, error)

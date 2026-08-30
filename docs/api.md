@@ -134,7 +134,7 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 |---|---|---|
 | `GET /api/v1/apps/{slug}/latest?platform=&channel=` | 检查更新：返回该平台+通道下号最大版本（纯数字分段版本号），无版本 `404 VERSION_NOT_FOUND` | `docs/api-for-app/soft-candy-integration-guide.md`（第 5 节） |
 | `POST /api/v1/apps/{slug}/activate` | 激活：激活码 + 购买邮箱双凭证，返回 Ed25519 签名 JWT | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
-| `POST /api/v1/apps/{slug}/verify` | 在线续验：验签旧令牌并签发新令牌延长离线宽限期 | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
+| `POST /api/v1/apps/{slug}/verify` | 在线续验：验签旧令牌并签发新令牌延长离线宽限期；成功续验会刷新该设备的 `last_seen_at`（最近在线时间） | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
 | `POST /api/v1/apps/{slug}/deactivate` | 注销激活：解绑设备并释放可用次数，幂等 | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
 | `POST /api/v1/apps/{slug}/analytics` | 埋点上报：按 appSlug 分发给 `internal/analytics` 注册组件，canonical event 落库 `tracking_events`；产品配置 token 后须带 `Authorization: Bearer <token>`（401），单产品单 IP 每分钟限 60 次（429） | `docs/api-for-app/soft-candy-integration-guide.md`（第 4 节） |
 

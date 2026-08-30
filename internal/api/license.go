@@ -231,7 +231,8 @@ func (s *Server) verifyLicense(c *gin.Context) {
 		s.apiError(c, http.StatusUnauthorized, "CDK_REVOKED", "该激活码已失效，请联系支持")
 		return
 	}
-	if _, err := s.Store.GetActivation(ctx, cdkRecord.ID, deviceID); err != nil {
+	// 校验设备绑定并刷新最近在线时间；未绑定视为未激活。
+	if err := s.Store.TouchActivation(ctx, cdkRecord.ID, deviceID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			s.apiError(c, http.StatusUnauthorized, "DEVICE_NOT_ACTIVATED", "该设备未绑定此激活码")
 			return

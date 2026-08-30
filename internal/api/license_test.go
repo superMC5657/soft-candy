@@ -339,6 +339,54 @@ func TestAdminLicenseLevelTokenTTL(t *testing.T) {
 	}
 }
 
+func TestVerifyTouchesLastSeen(t *testing.T) {
+	f := setupLicenseFixture(t, "TESTORDER000006", "SEEN-ABCD-EFGH-JKMN", 1)
+
+	const buyerEmail = "buyer@example.com"
+	const device = "machine-lastseen"
+
+	res := doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+		"code":     "SEEN-ABCD-EFGH-JKMN",
+		"deviceId": device,
+		"level":    "pro",
+		"email":    buyerEmail,
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("activate status=%d body=%s", res.Code, res.Body.String())
+	}
+	var activated struct {
+		License string `json:"license"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &activated); err != nil {
+		t.Fatalf("decode activate: %v", err)
+	}
+	cdkRecord, err := f.st.GetCDKByCode(t.Context(), "SEEN-ABCD-EFGH-JKMN")
+	if err != nil {
+		t.Fatalf("GetCDKByCode: %v", err)
+	}
+	before, err := f.st.GetActivation(t.Context(), cdkRecord.ID, device)
+	if err != nil {
+		t.Fatalf("GetActivation before verify: %v", err)
+	}
+
+	time.Sleep(20 * time.Millisecond) // 保证时钟可分辨
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
+		"deviceId": device,
+		"license":  activated.License,
+		"email":    buyerEmail,
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("verify status=%d body=%s", res.Code, res.Body.String())
+	}
+	after, err := f.st.GetActivation(t.Context(), cdkRecord.ID, device)
+	if err != nil {
+		t.Fatalf("GetActivation after verify: %v", err)
+	}
+	if !after.LastSeenAt.After(*before.LastSeenAt) {
+		t.Fatalf("LastSeenAt not refreshed by verify: before=%v after=%v", before.LastSeenAt, after.LastSeenAt)
+	}
+}
+
 func TestDeactivateLicense(t *testing.T) {
 	f := setupLicenseFixture(t, "TESTORDER000002", "WXYZ-ABCD-EFGH-JKMN", 1)
 

@@ -644,7 +644,7 @@ func (s *PostgresStore) BindDevice(ctx context.Context, cdkID int64, deviceID st
 	}
 
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO activations (cdk_id, device_id) VALUES ($1, $2)`,
+		`INSERT INTO activations (cdk_id, device_id, last_seen_at) VALUES ($1, $2, now())`,
 		cdkID, deviceID); err != nil {
 		return false, err
 	}
@@ -652,6 +652,20 @@ func (s *PostgresStore) BindDevice(ctx context.Context, cdkID int64, deviceID st
 		return false, err
 	}
 	return true, nil
+}
+
+// TouchActivation 刷新设备最近在线时间；未绑定时返回 ErrNotFound。
+func (s *PostgresStore) TouchActivation(ctx context.Context, cdkID int64, deviceID string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE activations SET last_seen_at = now() WHERE cdk_id = $1 AND device_id = $2`,
+		cdkID, deviceID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *PostgresStore) GetActivation(ctx context.Context, cdkID int64, deviceID string) (*Activation, error) {
