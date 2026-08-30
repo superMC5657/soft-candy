@@ -193,7 +193,7 @@ var retentionDays = []int{1, 3, 7, 14, 30}
 //   - 未到期（cohort 日 + N 在未来）的点不返回，前端显示 "—"；
 //   - 留存率 = 留存设备数 / cohort 设备数 × 100，保留 1 位小数。
 //
-// 日期按本地时区自然日解析（"2006-01-02" 纯日期运算，与 Postgres 的 DATE_TRUNC
+// 日期按本地时区自然日解析（"2006-01-02" 纯日期运算；进程时区由 main.go 固定为北京时间，与 Postgres 的 DATE_TRUNC
 // 口径一致；Postgres 数据库与 Go 进程时区一致的部署下无偏差）。
 func retentionPoints(cohortDay string, cohortSize int64, retained map[int]int64) []RetentionPoint {
 	out := []RetentionPoint{}

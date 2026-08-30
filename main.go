@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // 内嵌时区库，无系统 tzdata 的环境（如精简 Linux）也能加载 Asia/Shanghai
 
 	"github.com/gin-gonic/gin"
 
@@ -33,6 +34,17 @@ var schemaSQL string
 var webDist embed.FS
 
 func main() {
+	// 时间口径统一北京时间：日志、看板自然日窗口、outbox 退避等本地时间运算都以
+	// Asia/Shanghai 为准，不随宿主机时区漂移；数据库侧由 postgres 容器 TZ 对齐
+	// （见 docker-compose.yml），生产系统 PostgreSQL 需配置 timezone='Asia/Shanghai'
+	// （见 docs/project-status.md §4.4）。timestamptz 存的是绝对时刻，此设置只影响
+	// 展示与按日切分，不涉及数据迁移。
+	beijing, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		log.Fatalf("加载 Asia/Shanghai 时区失败: %v", err)
+	}
+	time.Local = beijing
+
 	cfg := config.Load()
 
 	ctx := context.Background()

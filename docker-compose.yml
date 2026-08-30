@@ -6,10 +6,18 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: postgres
+    # 命令行参数优先级高于数据卷里持久化的 postgresql.conf（数据卷若在 UTC 时期初始化，
+    # initdb 会把 timezone=UTC 写进配置文件且换容器不会更新，仅设 TZ 环境变量无法覆盖）
+    command: postgres -c timezone=Asia/Shanghai -c log_timezone=Asia/Shanghai
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-softcandy}
       POSTGRES_USER: ${POSTGRES_USER:-softcandy}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-softcandy_dev_password}
+      # 全项目时间口径统一北京时间：TZ 只在数据卷首次 initdb 时决定 postgresql.conf 的
+      # 初始 timezone；PGTZ 决定容器内 psql 等客户端会话默认时区。运行中的服务端默认
+      # 时区以 command 参数为准；与 Go 后端 time.Local = Asia/Shanghai 对齐（见 main.go）
+      TZ: Asia/Shanghai
+      PGTZ: Asia/Shanghai
     ports:
       - "5432:5432"
     volumes:
