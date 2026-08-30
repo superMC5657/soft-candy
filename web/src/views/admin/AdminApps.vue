@@ -12,6 +12,10 @@ const tokenApp = ref('')
 const tokenValue = ref('')
 const tokenGenerating = ref(false)
 
+// 重新生成确认弹窗：已有 token 时先确认，防误触
+const tokenConfirmDialog = ref(false)
+const tokenConfirmApp = ref(null)
+
 const emptyForm = () => ({
   slug: '',
   name: '',
@@ -143,13 +147,26 @@ async function removeApp(app) {
   }
 }
 
+// 无 token 首次生成直接执行；已有 token 须在确认弹窗里手动点"重新生成"
+function openTokenFlow(app) {
+  if (!app.analyticsToken) {
+    doGenerateToken(app)
+    return
+  }
+  tokenConfirmApp.value = app
+  tokenConfirmDialog.value = true
+}
+
 // 生成/重置埋点 token：重置后客户端必须带新 token 上报，旧 token 立即失效
-async function genToken(app) {
+async function doGenerateToken(app) {
+  tokenConfirmDialog.value = false
   tokenGenerating.value = true
   tokenApp.value = app.name
   try {
     const { analyticsToken } = await generateAnalyticsToken(app.slug)
     tokenValue.value = analyticsToken
+    const target = apps.value.find((a) => a.slug === app.slug)
+    if (target) target.analyticsToken = analyticsToken
     tokenDialog.value = true
     show(`已生成 ${app.name} 的埋点上报 token`)
   } catch (e) {
@@ -210,12 +227,29 @@ onMounted(load)
             <td class="ops">
               <button type="button" @click="openEdit(app)">编辑</button>
               <button type="button" @click="toggleSale(app)">{{ app.onSale ? '下架' : '上架' }}</button>
-              <button type="button" :disabled="tokenGenerating" @click="genToken(app)">埋点 Token</button>
+              <button type="button" :disabled="tokenGenerating" @click="openTokenFlow(app)">埋点 Token</button>
               <button type="button" class="danger" :disabled="deleting" @click="removeApp(app)">删除</button>
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- 重新生成确认弹窗：已有 token 时点击按钮先进入此弹窗 -->
+    <div v-if="tokenConfirmDialog && tokenConfirmApp" class="dialog-mask" @click.self="tokenConfirmDialog = false">
+      <div class="dialog">
+        <h3>重新生成埋点 Token · {{ tokenConfirmApp.name }}</h3>
+        <p class="dialog-hint">
+          该产品已配置埋点上报 token。重新生成后<b class="dialog-warn">旧 token 将立即失效</b>，
+          仍在使用旧 token 的客户端埋点上报会返回 401，必须更新客户端配置后才能恢复上报。
+        </p>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-secondary" @click="tokenConfirmDialog = false">取消</button>
+          <button type="button" class="btn danger-btn" :disabled="tokenGenerating" @click="doGenerateToken(tokenConfirmApp)">
+            {{ tokenGenerating ? '生成中…' : '重新生成' }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 埋点 token 弹窗 -->
@@ -758,11 +792,32 @@ textarea:focus {
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 12px;
 }
 
-.dialog-actions .btn {
+.dialog-actions .btn,
+.token-row .btn {
   height: 38px;
   padding: 0 24px;
   font-size: 14px;
+}
+
+.dialog-warn {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.danger-btn {
+  background: var(--danger);
+  color: #fff;
+  border: none;
+}
+
+.danger-btn:hover {
+  opacity: 0.9;
+}
+
+.danger-btn:disabled {
+  opacity: 0.6;
 }
 </style>
