@@ -63,7 +63,7 @@ func main() {
 	}
 
 	server := api.NewServer(cfg, st, payProvider, mailSender)
-	// image-viewer 埋点：解析后打印日志并落库（canonical Event → tracking_events）。
+	// 埋点落库（canonical Event → tracking_events），各接入方组件共享。
 	// 落库失败进入 analytics_outbox 排队重试（后台 worker 重新投递，进程重启不丢排队事件，
 	// 见 docs/tracking-design.md §6.1）；入队也失败时与旧行为一致只记日志、不阻塞上报。
 	directSink := func(ctx context.Context, e analytics.Event) error {
@@ -88,8 +88,8 @@ func main() {
 	if outbox, ok := st.(analytics.Outbox); ok {
 		analyticsQueue = analytics.NewPersistentQueue(directSink, outbox, analytics.OutboxConfig{})
 	}
-	iv := analytics.NewImageViewer()
-	iv.Sink = func(ctx context.Context, e analytics.Event) error {
+	// 落库入口（directSink）+ outbox 排队重试由各接入方组件共享。
+	sink := func(ctx context.Context, e analytics.Event) error {
 		if err := directSink(ctx, e); err != nil {
 			if analyticsQueue != nil {
 				if qErr := analyticsQueue.Enqueue(ctx, e); qErr != nil {
@@ -102,7 +102,13 @@ func main() {
 		}
 		return nil
 	}
+	iv := analytics.NewImageViewer()
+	iv.Sink = sink
 	server.Analytics.Register("image-viewer", iv)
+	// zffmpeg 走通用会话组件：公共字段同 image-viewer 协议，自有字段仅存 payload JSONB。
+	ss := analytics.NewSession()
+	ss.Sink = sink
+	server.Analytics.Register("zffmpeg", ss)
 	server.Auth = initAuthenticator(cfg)
 
 	r := gin.Default()

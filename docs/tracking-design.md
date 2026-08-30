@@ -1,9 +1,10 @@
 # 埋点上报设计（tracking-design）
 
 > 状态：基础版 + 落库/看板/鉴权限流/导出/失败重试队列/留存分析已实现
-> 更新日期：2026-08-28
-> 适用范围：soft-candy 后端接收各桌面应用埋点，当前以 image-viewer（看图王）为第一个接入方——
-> 客户端已按本文档协议实现并正常退出时真实上报（接入记录见 `docs/project-status.md` 2.16）；
+> 更新日期：2026-08-31
+> 适用范围：soft-candy 后端接收各桌面应用埋点。已接入：image-viewer（看图王，第一个接入方，
+> 客户端已按本文档协议实现并正常退出时真实上报，接入记录见 `docs/project-status.md` 2.16）、
+> zffmpeg（第二个接入方，走通用 Session 组件，见 §4.1）。
 > canonical event 已落库 `tracking_events`，管理后台提供数据看板（见 `.scratch/analytics-dashboard/spec.md`）。
 
 ## 1. 设计目标
@@ -19,8 +20,8 @@
 
 ```text
 image-viewer ──┐
-app-b ────────┼─→ POST /api/v1/apps/{slug}/analytics
-app-c ────────┘
+zffmpeg ───────┼─→ POST /api/v1/apps/{slug}/analytics
+app-c ─────────┘
                      │
                      ▼
            API Handler：app 校验 / JSON 校验 / 1MB 限制
@@ -28,12 +29,14 @@ app-c ────────┘
                      ▼
            analytics.Registry（按 appSlug 分发）
                      │
-       ┌─────────────┴─────────────┐
-       ▼                           ▼
-  image-viewer Component      默认 Logger
-       │                           │
-       ▼                           ▼
-   解析并打印日志              打印原始负载
+       ┌─────────────┼─────────────┐
+       ▼             ▼             ▼
+  image-viewer    Session       默认 Logger
+  Component    （zffmpeg 等
+       │        公共协议应用）        │
+       ▼             ▼             ▼
+   解析并打印日志  解析公共字段     打印原始负载
+                  并落库
 ```
 
 为什么这样设计：
@@ -64,6 +67,7 @@ type Component interface {
 ```go
 registry := analytics.NewRegistry(analytics.NewLogger())
 registry.Register("image-viewer", analytics.NewImageViewer())
+registry.Register("zffmpeg", analytics.NewSession()) // 通用会话组件，见 §4.1
 ```
 
 - `Register(appSlug, component)`：为指定应用注册解析组件。
@@ -107,7 +111,43 @@ image-viewer 当前负载字段：
 [analytics][image-viewer] app=image-viewer deviceId=dev-1 licenseStatus=free version=0.3.3 os=Windows 11 Pro (build 26100) arch=x86_64 sessionStart=100 sessionEnd=160 duration=60s imagesViewed=2 uniqueImages=1 foldersViewed=1 cacheLevel=0 formats=map[jpg:2]
 ```
 
-这个组件目前只解析和打印，不做持久化；image-viewer 客户端协议不需要改动。
+这个组件解析公共字段与自有字段、打印日志并落库 canonical Event（Sink 链路见 §6.1）；image-viewer 客户端协议不需要改动。
+
+## 4.1 已有应用 zffmpeg 的处理方式（2026-08-31 已接入 ✅）
+
+zffmpeg 与 image-viewer 使用相同的公共会话协议（`deviceId` / `licenseStatus` / `version` /
+`os` / `arch` / `sessionStart` / `sessionEnd`），另带应用自有字段（`events` 页面访问、
+`presets`、`jobsAdded`、`ffmpegDownloaded` 等）。上报路径：
+
+```text
+POST /api/v1/apps/zffmpeg/analytics
+```
+
+服务端处理链路：
+
+1. 校验 `zffmpeg` 应用存在（配置了 `analytics_token` 则校验 Bearer token）。
+2. 限制请求体不超过 1MB，并要求是 JSON 对象。
+3. `Registry` 分发到通用 `analytics.Session` 组件（`internal/analytics/session.go`）。
+4. 组件按 `SessionPayload` 解析公共字段并打印日志，产出 canonical Event 落库
+   `tracking_events`（与 image-viewer 共用 main.go 注入的 Sink：落库失败入
+   `analytics_outbox` 排队重试）。
+5. 返回 `{ "ok": true }`。
+
+日志示例：
+
+```text
+[analytics][session] app=zffmpeg deviceId=0b8522fa-… licenseStatus=pro version=0.3.0 os=Windows 10 (19045) arch=x86_64 sessionStart=1788114825 sessionEnd=1788114825 duration=0s
+```
+
+**自有字段的处理**：`SessionPayload` 只声明公共字段，应用自有字段由 `encoding/json`
+自然忽略、不参与看板聚合，但完整原始 payload 原样存入 `tracking_events.payload`
+（JSONB），后续需要页面访问等统计时随时可用 SQL（`payload->'events'`）或新增
+`byFeature` 维度分析，不丢数据。**数据库零改动**——公共字段进规范列，差异由 JSONB 承载。
+
+**为什么抽通用组件**：zffmpeg 是第二个接入方，公共字段与 image-viewer 完全一致；
+再照抄一份专用组件只会重复解析代码。今后协议相同的新应用接入只需在 `main.go`
+注册一行 `Register("<slug>", analytics.NewSession())`；协议差异较大的应用仍应编写
+专用 Component（见 §5）。
 
 ## 5. 不同应用如何扩展能力
 
@@ -156,7 +196,7 @@ server.Analytics.Register("my-app", &MyAppComponent{})
 
 - 接收 `/api/v1/apps/:slug/analytics`。
 - 按应用分发到组件。
-- image-viewer 解析并打印日志。
+- image-viewer 解析并落库；zffmpeg 走通用 Session 组件解析公共字段并落库（见 §4.1）。
 - 默认 Logger 兜底。
 - **image-viewer 客户端已真实接入**（`src-tauri/src/analytics.rs`，Tauri 2）：正常退出时
   `ExitRequested` 阻塞上报、3s 超时、只上报聚合统计不上报路径（隐私单测兜底），
@@ -193,7 +233,8 @@ API Handler：校验 app（注入 AppID）/ JSON 校验 / 1MB 限制
 analytics.Registry（按 appSlug 分发）
         │
         ▼
-image-viewer Component：解析 → 打印日志 → 产出 canonical Event
+组件：解析 → 打印日志 → 产出 canonical Event
+（image-viewer Component；Session Component——zffmpeg 等公共协议应用，见 §4.1）
         │
         ▼
 EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
@@ -208,7 +249,7 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
   （按 `app_id` 或 `received_at` 分区，逻辑查询不变、物理分块存储）。
 - **落库尽力而为**：解析失败返回 502；落库失败只记日志不阻塞客户端（存储故障不应拖累上报）
 - **管理端看板**：`GET /api/v1/admin/analytics/summary?app=&days=`，返回
-  概览数字（会话/活跃设备/Pro/Free）、每日趋势（本地自然日、零值补齐）、
+  概览数字（会话/活跃设备/Pro/Free）、每日趋势（北京时间自然日、零值补齐）、
   按授权状态/版本/系统/架构分组（通用字段，全部产品可一起比较）；功能使用分布
   （`byFeature`，来自各产品自定义 payload 字段，当前仅 image-viewer 上报 `formats`）
   **仅在选定具体产品时展示**——各产品自定义功能维度语义不同（如图片格式 vs 创建消息数），
@@ -228,11 +269,17 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
   `byLicense` / `byVersion` / `byOS` / `byArch` / `byFeature`，数组元素为 `date`+`sessions` 或 `key`+`count`，
   `byFeature` 键为 `appSlug/格式`（未指定 `app` 时，防跨产品同名键相加）或纯格式名（指定 `app` 时）；
   管理端仅在选定具体 `app` 时展示 `byFeature`，全量视图隐藏）；
-  概览、趋势与分组统一从本地自然日窗口（今天零点往前 `days-1` 天）起算，避免滚动窗口口径不一致
+  概览、趋势与分组统一从北京时间自然日窗口（今天零点往前 `days-1` 天）起算，避免滚动窗口口径不一致。
+  **时间口径（2026-08-31 起）**：全项目统一北京时间 `Asia/Shanghai`——Go 进程在 main.go 固定
+  `time.Local`（内嵌 tzdata，不随宿主机漂移），postgres 容器设置 `TZ=Asia/Shanghai`（生产系统
+  PostgreSQL 需配置 `timezone='Asia/Shanghai'`）；`timestamptz` 存绝对时刻，该口径只影响展示与
+  `DATE_TRUNC` 按日切分
 - **埋点鉴权与限流（2026-08-25 随邮件队列一起补齐）**：管理后台产品列表「埋点 Token」按钮
   生成 32 字节随机 hex token（`POST /admin/apps/{slug}/analytics-token`），存储于
   `apps.analytics_token`；产品配置 token 后上报必须携带 `Authorization: Bearer <token>`，
   缺失/错误返回 `401 UNAUTHORIZED`，旧 token 生成即失效；token 为空的产品不校验（兼容已接入客户端）。
+  管理端交互（2026-08-31）：无 token 的产品点击按钮直接生成；已有 token 的产品点击后先弹确认框
+  （提示旧 token 立即失效、客户端上报 401），须手动点击「重新生成」才真正重置，防误触。
   限流：单产品单 IP 滑动窗口每分钟最多 60 次，超出 `429 RATE_LIMITED`（内存实现，单机部署足够）。
   公开接口（`GET /apps` / `GET /apps/{slug}`）返回前剥离 token，仅管理端可见。
 - **失败重试队列（2026-08-27 补齐）**：`tracking_events` 落库失败不再只是忽略——事件先写入
