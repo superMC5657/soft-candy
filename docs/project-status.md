@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-28
+> 更新日期：2026-08-30
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -28,7 +28,7 @@
 | 产品展示页（免费下载优先）、购买流程 | ✅ 已完成 | 前台五页 + 真实支付闭环（mock 渠道）；2026-08-17 详情页改为免费下载优先（见 2.11） |
 | 虎皮椒支付 + 自动发 CDK | ✅ 代码完成 | 下单/验签/结算/发卡全链路；虎皮椒实现待真实商户号实测 |
 | 管理后台（上架、发卡、订单、退款、版本发布、设备解绑） | ✅ 已完成 | 含 Ed25519 多级密钥与设备绑定管理；2026-08-25 补充产品/订单删除（见 2.17） |
-| 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；安装包上传支持 local / OSS 签名，真实 OSS 联调待凭据 |
+| 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；安装包上传支持 local / OSS 签名，真实 OSS 联调待凭据；首个产品 image-viewer 的自动更新走其自有 GitHub Releases 通道，v0.5.2 版本条目已录入、前台下载入口生效（见 2.32） |
 | 邮件送达 CDK | ✅ 已完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；真实授权码已实测（2026-08-25 前，QQ 邮箱成功送达收件箱，`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
@@ -279,8 +279,9 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   image-viewer 解析组件、`docs/api-for-app/client-analytics.md` 示例一致（客户端版本 0.5.0）
 - **实测数据**（soft-candy 开发库）：image-viewer 订单 5 笔（1 paid + 4 refunded，退款链路顺带验证）、
   激活记录 1 条、产品与等级已配置
-- **未做**：image-viewer 尚未在管理后台发布版本（`GET /api/v1/apps/image-viewer/latest` 返回 404），
-  客户端「检查更新」联调待版本发布后跟进
+- ~~**未做**：image-viewer 尚未在管理后台发布版本（`GET /api/v1/apps/image-viewer/latest` 返回 404），
+  客户端「检查更新」联调待版本发布后跟进~~ → 已随 **v0.5.2 正式发布**落地（2026-08-30，见 2.32）；
+  自动更新最终走客户端自有 GitHub Releases 通道，soft-candy 管理后台版本条目已录入（2026-08-30）
 
 ### 2.17 ✅ 管理后台产品 / 订单删除（2026-08-25）
 
@@ -574,6 +575,27 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `docs/tracking-design.md` 的活引用改为指向合并后文档的对应章节；
   `CONTEXT.md` 引用目录路径不变仍有效；历史条目中的旧文件名引用保留不改史实。
 
+### 2.32 ✅ 首个产品正式发布：看图王 image-viewer v0.5.2（2026-08-30）
+
+image-viewer（仓库 `Z:\rust_workplace\image-viewer`，origin `superMC5657/image-viewer`）**v0.5.2 已打 tag
+并推送到 GitHub**，工作区干净。M5 发布范围全部落地（以下状态均在 image-viewer 仓库核实）：
+
+- **NSIS 安装包**：自定义模板 `src-tauri/nsis/installer.nsi` + `installer-hooks.nsh`，
+  `installMode: currentUser`，简体中文
+- **文件关联**：通过 `installerHooks` 挂载的自定义钩子 `nsis/installer-hooks.nsh` 实现**非抢占式关联**——
+  仅把 Image Viewer 注册为「打开方式」候选（`OpenWithProgids`，HKCU per-user，无需管理员），
+  扩展名清单与 `src/browse/mod.rs COMMON_EXTS` + `src/decode/mod.rs RAW_EXTS` 保持同步；
+  未配置 `bundle.fileAssociations`，NSI 模板里的占位符关联宏为空循环不生效
+- **检查更新 / 自动更新**：`tauri_plugin_updater` 已接入（minisign 公钥内置，windows `installMode: passive`）。
+  **更新通道为客户端自有 GitHub Releases**——endpoints 指向 `superMC5657/image-viewer-release` 仓库的
+  `releases/latest/download/latest.json`（gh-proxy.com 镜像优先，GitHub 直连兜底），**不经过**
+  soft-candy 的 `GET /api/v1/apps/image-viewer/latest`；soft-candy 版本 API 保留为商店侧/备用通道
+- **埋点**：自 v0.5.1 起上报携带 Bearer token（per-app token 鉴权，见 2.19）
+
+**soft-candy 侧状态**：v0.5.2 版本条目**已由人工在管理后台录入** `app_versions`（2026-08-30 确认），
+前台「免费下载」按钮按最新 `stable` + `windows` 派生（见 2.26）正常展示下载入口；
+后续版本迭代沿用同一发布流程（版本发布表单填 GitHub Release 安装包链接，sourceType=github）。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：
@@ -636,6 +658,7 @@ go build -o .dev/backend.exe .
 看图王 image-viewer 已作为**首个客户端**完成激活 / 续验 / 注销接入与实测（见 2.16）：
 应用公钥已配置进客户端、激活请求带 `code + deviceId + level + email`、本地 JWT 离线验签 +
 启动在线续验、旧令牌（无 email claim）重新激活路径均已落地。此前的接入清单对 image-viewer 全部完成；
+**v0.5.2 已于 2026-08-30 正式发布**（见 2.32）。
 其余产品（速记鸭、剪贴侠）客户端尚未开发，接入随真实产品一并推进（见 4.3）。
 
 ### 4.2 第三方服务真实接入
@@ -649,8 +672,9 @@ go build -o .dev/backend.exe .
 
 ### 4.3 真实产品
 
-- **看图王 image-viewer**：Tauri 2 桌面客户端已在开发（`Z:\rust_workplace\image-viewer`），
-  已完成 soft-candy 激活 + 埋点接入（见 2.16）；M5 发布（NSIS 安装包、文件关联、检查更新联调）未开始
+- **看图王 image-viewer**：✅ **已发布 v0.5.2**（2026-08-30：NSIS 安装包、文件关联、自动更新
+  （走自有 GitHub Releases 通道）均已落地，见 2.32；仓库 `Z:\rust_workplace\image-viewer`）；
+  soft-candy 激活 + 埋点接入早已完成（见 2.16）。后续版本迭代按发布流程滚动更新
 - 速记鸭、剪贴侠：目前仅有种子数据描述，wails 桌面应用本体尚未开发
 - 需产出安装包、真实截图、版本号，并接入激活系统
 
@@ -693,8 +717,8 @@ go build -o .dev/backend.exe .
 ### 4.8 大模型下一步候选清单（2026-08-26 A 类已落地）
 
 仓库内可直接闭环的 A 类候选已全部落地（见 2.22），明细与验收口径见
-`docs/llm-next-backlog/spec.md`。剩余任务为真实支付/OSS/域名联调与 image-viewer M5 发布，
-均需人工提供凭据或单独授权。（SMTP 真实授权码实测已于 2026-08-25 前完成，见 4.2）
+`docs/llm-next-backlog/spec.md`。剩余任务为真实支付/OSS/域名联调，均需人工提供凭据
+（image-viewer M5 发布已于 2026-08-30 完成，见 2.32；QQ SMTP 真实授权码实测已于 2026-08-25 前完成，见 4.2）。
 
 ## 5. 仓库结构
 

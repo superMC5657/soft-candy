@@ -1,7 +1,7 @@
 # 大模型下一步可执行任务清单（A 类已执行）✅
 
 > Status: resolved
-> 更新日期：2026-08-26
+> 更新日期：2026-08-30
 > 用途：从 `docs/project-status.md`、`docs/tracking-design.md` 与仓库当前实现梳理出的后续任务。
 > 本文件由候选盘点转为实施记录；真实支付/SMTP/OSS/域名联调仍需人工前置。
 
@@ -81,8 +81,11 @@
 
 ## C. 跨仓库候选
 
-- image-viewer（`Z:\rust_workplace\image-viewer`）M5 发布：NSIS 安装包、文件关联、检查更新联调。
-  这在另一个仓库，需要单独授权后由大模型执行；soft-candy 侧的 `latest` API 与接入文档已就绪。
+- ~~image-viewer（`Z:\rust_workplace\image-viewer`）M5 发布：NSIS 安装包、文件关联、检查更新联调。~~
+  ✅ **已完成（2026-08-30）**：v0.5.2 已打 tag 推送 GitHub，NSIS 安装包（currentUser、简体中文）、
+  文件关联、`tauri_plugin_updater` 自动更新（走 `image-viewer-release` 仓库自有 GitHub Releases 通道）
+  均已落地，详见 soft-candy `docs/project-status.md` §2.32。
+  soft-candy 侧 `latest` API 与接入文档保持就绪（v0.5.2 版本条目已录入，2026-08-30），作为商店侧/备用通道。
 
 ## 建议执行顺序
 
@@ -96,7 +99,8 @@
 
 - 真实虎皮椒商户号、OSS bucket/CDN 域名、备案域名与真实产品截图仍待人工提供后做真实联调
   （QQ SMTP 授权码实测已于 2026-08-25 前完成，从本清单移除）。
-- image-viewer M5 发布在另一个仓库，需要单独授权后执行。
+- ~~image-viewer M5 发布在另一个仓库，需要单独授权后执行。~~
+  ✅ 已完成（2026-08-30，v0.5.2 已发布，见 C 节与 `docs/project-status.md` §2.32）。
 
 ## 完成记录（2026-08-26）
 
