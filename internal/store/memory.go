@@ -578,6 +578,7 @@ func (s *MemoryStore) UpdateLicenseLevel(_ context.Context, level *LicenseLevel)
 		l.PublicKey = level.PublicKey
 		l.PrivateKey = level.PrivateKey
 		l.Features = cloneStrings(level.Features)
+		l.TokenTTLDays = level.TokenTTLDays
 		l.Enabled = level.Enabled
 		level.AppSlug = l.AppSlug
 		level.CreatedAt = l.CreatedAt

@@ -81,6 +81,7 @@ type LicenseLevel struct {
 	PublicKey   string    `json:"publicKey"`
 	PrivateKey  string    `json:"privateKey"`
 	Features    []string  `json:"features"`
+	TokenTTLDays int      `json:"tokenTtlDays"` // 激活/续验签发的 JWT 有效期（天）
 	Enabled     bool      `json:"enabled"`
 	CreatedAt   time.Time `json:"createdAt"`
 }

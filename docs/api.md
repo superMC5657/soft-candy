@@ -140,6 +140,7 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 
 JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/iat/exp`，
 由对应应用对应等级的 Ed25519 私钥签名；`email` 为购买邮箱（规范化小写），激活与续验的双凭证之一。
+`exp` 有效期由授权等级的 `tokenTtlDays` 配置（默认 30 天），激活与在线续验签发时按所属等级计算。
 
 埋点侧新增应用不需要改路由：实现 `internal/analytics.Component` 并在 `main.go`
 调用 `server.Analytics.Register("app-slug", component)` 即可；未注册的应用会走默认日志组件。
@@ -223,9 +224,9 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `POST` | `/admin/apps/{slug}/versions` | 发布版本：`{ version, platform?, channel?, sourceType?, downloadUrl, notes?, forceUpdate? }`；`sourceType` 支持 `github` / `oss_cdn`，默认 `oss_cdn`（重复 `409 DUPLICATE_VERSION`） |
 | `DELETE` | `/admin/apps/{slug}/versions/{platform}/{channel}/{version}` | 删除已发布版本条目（不存在 `404 VERSION_NOT_FOUND`）；删除后 `latest` 自动回退到次新版本 |
 | `GET` | `/admin/apps/{slug}/license-levels` | 该产品的 Ed25519 授权等级（含公私钥 PEM） |
-| `POST` | `/admin/apps/{slug}/license-levels` | 手动录入授权等级：`{ name, label?, description?, publicKey, privateKey, features?, enabled? }` |
-| `POST` | `/admin/apps/{slug}/license-levels/generate` | 生成并保存一对 Ed25519 密钥：`{ name, label?, description?, features?, enabled? }` |
-| `PUT` | `/admin/license-levels/{id}` | 更新授权等级；留空公钥/私钥表示沿用原密钥 |
+| `POST` | `/admin/apps/{slug}/license-levels` | 手动录入授权等级：`{ name, label?, description?, publicKey, privateKey, features?, tokenTtlDays?, enabled? }`，`tokenTtlDays` 为激活令牌有效期（天，1~3650，默认 30） |
+| `POST` | `/admin/apps/{slug}/license-levels/generate` | 生成并保存一对 Ed25519 密钥：`{ name, label?, description?, features?, tokenTtlDays?, enabled? }` |
+| `PUT` | `/admin/license-levels/{id}` | 更新授权等级；留空公钥/私钥表示沿用原密钥，缺省 `tokenTtlDays` 表示沿用原有效期 |
 | `DELETE` | `/admin/license-levels/{id}` | 删除授权等级 |
 | `POST` | `/admin/license-keypairs/validate` | 校验 `{ publicKey, privateKey }` 是否为匹配的 Ed25519 密钥对 |
 | `GET` | `/admin/apps/{slug}/activations?code=` | 查询激活码的设备绑定与已用次数 |

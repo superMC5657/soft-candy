@@ -456,7 +456,7 @@ type rowScanner interface {
 func scanLicenseLevel(scanner rowScanner, l *LicenseLevel) error {
 	var features string
 	if err := scanner.Scan(&l.ID, &l.AppSlug, &l.Name, &l.Label, &l.Description,
-		&l.PublicKey, &l.PrivateKey, &features, &l.Enabled, &l.CreatedAt); err != nil {
+		&l.PublicKey, &l.PrivateKey, &features, &l.TokenTTLDays, &l.Enabled, &l.CreatedAt); err != nil {
 		return err
 	}
 	l.Features = splitFeatureNames(features)
@@ -490,7 +490,7 @@ func splitFeatureNames(raw string) []string {
 func (s *PostgresStore) ListLicenseLevels(ctx context.Context, appSlug string) ([]LicenseLevel, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT l.id, a.slug, l.name, l.label, l.description, l.public_key, l.private_key,
-		       l.features, l.enabled, l.created_at
+		       l.features, l.token_ttl_days, l.enabled, l.created_at
 		FROM app_license_levels l
 		JOIN apps a ON a.id = l.app_id
 		WHERE a.slug = $1
@@ -515,7 +515,7 @@ func (s *PostgresStore) GetLicenseLevel(ctx context.Context, appSlug, name strin
 	var l LicenseLevel
 	err := scanLicenseLevel(s.pool.QueryRow(ctx, `
 		SELECT l.id, a.slug, l.name, l.label, l.description, l.public_key, l.private_key,
-		       l.features, l.enabled, l.created_at
+		       l.features, l.token_ttl_days, l.enabled, l.created_at
 		FROM app_license_levels l
 		JOIN apps a ON a.id = l.app_id
 		WHERE a.slug = $1 AND l.name = $2`, appSlug, name), &l)
@@ -532,7 +532,7 @@ func (s *PostgresStore) GetLicenseLevelByID(ctx context.Context, id int64) (*Lic
 	var l LicenseLevel
 	err := scanLicenseLevel(s.pool.QueryRow(ctx, `
 		SELECT l.id, a.slug, l.name, l.label, l.description, l.public_key, l.private_key,
-		       l.features, l.enabled, l.created_at
+		       l.features, l.token_ttl_days, l.enabled, l.created_at
 		FROM app_license_levels l
 		JOIN apps a ON a.id = l.app_id
 		WHERE l.id = $1`, id), &l)
@@ -547,11 +547,11 @@ func (s *PostgresStore) GetLicenseLevelByID(ctx context.Context, id int64) (*Lic
 
 func (s *PostgresStore) CreateLicenseLevel(ctx context.Context, level *LicenseLevel) error {
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO app_license_levels (app_id, name, label, description, public_key, private_key, features, enabled)
-		SELECT id, $2, $3, $4, $5, $6, $7, $8 FROM apps WHERE slug = $1
+		INSERT INTO app_license_levels (app_id, name, label, description, public_key, private_key, features, token_ttl_days, enabled)
+		SELECT id, $2, $3, $4, $5, $6, $7, $8, $9 FROM apps WHERE slug = $1
 		RETURNING id, created_at`,
 		level.AppSlug, level.Name, level.Label, level.Description,
-		level.PublicKey, level.PrivateKey, joinFeatureNames(level.Features), level.Enabled,
+		level.PublicKey, level.PrivateKey, joinFeatureNames(level.Features), level.TokenTTLDays, level.Enabled,
 	).Scan(&level.ID, &level.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -566,12 +566,12 @@ func (s *PostgresStore) UpdateLicenseLevel(ctx context.Context, level *LicenseLe
 	err := s.pool.QueryRow(ctx, `
 		UPDATE app_license_levels l
 		SET name = $2, label = $3, description = $4, public_key = $5, private_key = $6,
-		    features = $7, enabled = $8
+		    features = $7, token_ttl_days = $8, enabled = $9
 		FROM apps a
 		WHERE l.id = $1 AND l.app_id = a.id
 		RETURNING l.id, a.slug, l.created_at`,
 		level.ID, level.Name, level.Label, level.Description,
-		level.PublicKey, level.PrivateKey, joinFeatureNames(level.Features), level.Enabled,
+		level.PublicKey, level.PrivateKey, joinFeatureNames(level.Features), level.TokenTTLDays, level.Enabled,
 	).Scan(&level.ID, &level.AppSlug, &level.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound

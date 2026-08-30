@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	Issuer    = "soft-candy"
+	Issuer = "soft-candy"
+	// TokenTTL 是兜底默认有效期；实际有效期由授权等级的 token_ttl_days 配置。
 	TokenTTL  = 30 * 24 * time.Hour
 	algorithm = "EdDSA"
 )

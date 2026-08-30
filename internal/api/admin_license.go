@@ -16,13 +16,14 @@ import (
 var licenseLevelNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 type adminLicenseLevelReq struct {
-	Name        string   `json:"name"`
-	Label       string   `json:"label"`
-	Description string   `json:"description"`
-	PublicKey   string   `json:"publicKey"`
-	PrivateKey  string   `json:"privateKey"`
-	Features    []string `json:"features"`
-	Enabled     *bool    `json:"enabled"`
+	Name         string   `json:"name"`
+	Label        string   `json:"label"`
+	Description  string   `json:"description"`
+	PublicKey    string   `json:"publicKey"`
+	PrivateKey   string   `json:"privateKey"`
+	Features     []string `json:"features"`
+	TokenTTLDays *int     `json:"tokenTtlDays"` // nil 表示不修改，沿用数据库现有值
+	Enabled      *bool    `json:"enabled"`
 }
 
 func (r *adminLicenseLevelReq) validate() (string, string) {
@@ -37,6 +38,9 @@ func (r *adminLicenseLevelReq) validate() (string, string) {
 	}
 	if len([]rune(r.Description)) > 500 {
 		return "INVALID_LEVEL_DESCRIPTION", "等级说明不能超过 500 个字符"
+	}
+	if r.TokenTTLDays != nil && (*r.TokenTTLDays < 1 || *r.TokenTTLDays > 3650) {
+		return "INVALID_TOKEN_TTL", "令牌有效期需在 1~3650 天之间"
 	}
 	return "", ""
 }
@@ -56,15 +60,20 @@ func (r *adminLicenseLevelReq) toStoreLevel(appSlug string, enabled bool) *store
 	if features == nil {
 		features = []string{}
 	}
+	tokenTTLDays := 30 // 默认 30 天，与 schema.sql 的 token_ttl_days DEFAULT 30 一致
+	if r.TokenTTLDays != nil {
+		tokenTTLDays = *r.TokenTTLDays
+	}
 	return &store.LicenseLevel{
-		AppSlug:     appSlug,
-		Name:        r.Name,
-		Label:       r.Label,
-		Description: r.Description,
-		PublicKey:   strings.TrimSpace(r.PublicKey),
-		PrivateKey:  strings.TrimSpace(r.PrivateKey),
-		Features:    features,
-		Enabled:     enabled,
+		AppSlug:      appSlug,
+		Name:         r.Name,
+		Label:        r.Label,
+		Description:  r.Description,
+		PublicKey:    strings.TrimSpace(r.PublicKey),
+		PrivateKey:   strings.TrimSpace(r.PrivateKey),
+		Features:     features,
+		TokenTTLDays: tokenTTLDays,
+		Enabled:      enabled,
 	}
 }
 
@@ -188,6 +197,9 @@ func (s *Server) adminUpdateLicenseLevel(c *gin.Context) {
 	enabled := existing.Enabled
 	if req.Enabled != nil {
 		enabled = *req.Enabled
+	}
+	if req.TokenTTLDays == nil {
+		req.TokenTTLDays = &existing.TokenTTLDays // PUT 未携带时保留现有有效期
 	}
 	level := req.toStoreLevel(existing.AppSlug, enabled)
 	level.ID = id

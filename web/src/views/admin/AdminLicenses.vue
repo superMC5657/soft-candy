@@ -31,6 +31,7 @@ const emptyForm = () => ({
   publicKey: '',
   privateKey: '',
   features: '',
+  tokenTtlDays: 30,
   enabled: true
 })
 
@@ -101,6 +102,7 @@ function openEdit(level) {
     publicKey: level.publicKey,
     privateKey: level.privateKey,
     features: (level.features || []).join('\n'),
+    tokenTtlDays: level.tokenTtlDays ?? 30,
     enabled: level.enabled
   })
   isCreate.value = false
@@ -277,6 +279,11 @@ onMounted(() => {
           <span>能力标识（每行一个，写入 JWT features）</span>
           <textarea v-model="form.features" rows="4" placeholder="pro&#10;ocr&#10;sync"></textarea>
         </label>
+        <label>
+          <span>令牌有效期（天，1~3650）</span>
+          <input v-model.number="form.tokenTtlDays" type="number" min="1" max="3650" required />
+          <small class="field-hint">激活与在线续验签发的 JWT 有效期，到期前客户端需在线续验；默认 30 天</small>
+        </label>
         <label class="check">
           <input v-model="form.enabled" type="checkbox" />
           <span>启用该等级（停用后不再接受新激活）</span>
@@ -315,6 +322,7 @@ onMounted(() => {
               <th>标识</th>
               <th>名称</th>
               <th>能力</th>
+              <th>有效期</th>
               <th>状态</th>
               <th>公钥</th>
               <th>操作</th>
@@ -322,12 +330,13 @@ onMounted(() => {
           </thead>
           <tbody>
             <tr v-if="levels.length === 0">
-              <td colspan="6" class="empty">尚未配置授权等级，请先新增或生成密钥</td>
+              <td colspan="7" class="empty">尚未配置授权等级，请先新增或生成密钥</td>
             </tr>
             <tr v-for="level in levels" :key="level.id">
               <td class="mono">{{ level.name }}</td>
               <td>{{ level.label || level.name }}</td>
               <td>{{ (level.features || []).join(', ') || '—' }}</td>
+              <td>{{ (level.tokenTtlDays ?? 30) + ' 天' }}</td>
               <td><span class="tag" :class="level.enabled ? 'on' : 'off'">{{ level.enabled ? '启用' : '停用' }}</span></td>
               <td class="key-cell"><code>{{ level.publicKey }}</code></td>
               <td class="ops">
@@ -457,6 +466,13 @@ onMounted(() => {
 .notice.err {
   background: rgba(215, 0, 21, 0.08);
   color: var(--danger);
+}
+
+.field-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .layout {

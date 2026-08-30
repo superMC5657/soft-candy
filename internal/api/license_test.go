@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -219,6 +220,122 @@ func TestActivateAndVerifyLicense(t *testing.T) {
 	})
 	if res.Code != http.StatusForbidden || !bytes.Contains(res.Body.Bytes(), []byte("EMAIL_MISMATCH")) {
 		t.Fatalf("old license verify status=%d body=%s", res.Code, res.Body.String())
+	}
+}
+
+func TestTokenTTLFromLevelConfig(t *testing.T) {
+	f := setupLicenseFixture(t, "TESTORDER000003", "THRT-ABCD-EFGH-JKMN", 1)
+
+	const buyerEmail = "buyer@example.com"
+	const device = "machine-ttl-test"
+
+	// 1. 未配置 tokenTtlDays（0）→ 兜底默认 30 天。
+	res := doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/activate", map[string]any{
+		"code":     "THRT-ABCD-EFGH-JKMN",
+		"deviceId": device,
+		"level":    "pro",
+		"email":    buyerEmail,
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("activate status=%d body=%s", res.Code, res.Body.String())
+	}
+	var activated struct {
+		License string `json:"license"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &activated); err != nil {
+		t.Fatalf("decode activate: %v", err)
+	}
+	claims, err := license.Verify(f.publicPEM, activated.License)
+	if err != nil {
+		t.Fatalf("verify issued JWT: %v", err)
+	}
+	if got := time.Duration(claims.ExpiresAt-claims.IssuedAt) * time.Second; got != 30*24*time.Hour {
+		t.Fatalf("default TTL = %v, want 30d", got)
+	}
+
+	// 2. 等级配置 7 天 → 续验签发的新令牌按 7 天计算。
+	levels, err := f.st.ListLicenseLevels(t.Context(), "sujiya")
+	if err != nil {
+		t.Fatalf("ListLicenseLevels: %v", err)
+	}
+	level := levels[0]
+	level.TokenTTLDays = 7
+	if err := f.st.UpdateLicenseLevel(t.Context(), &level); err != nil {
+		t.Fatalf("UpdateLicenseLevel: %v", err)
+	}
+	res = doJSON(t, f.router, http.MethodPost, "/api/v1/apps/sujiya/verify", map[string]any{
+		"deviceId": device,
+		"license":  activated.License,
+		"email":    buyerEmail,
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("verify status=%d body=%s", res.Code, res.Body.String())
+	}
+	var verified struct {
+		License string `json:"license"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &verified); err != nil {
+		t.Fatalf("decode verify: %v", err)
+	}
+	renewed, err := license.Verify(f.publicPEM, verified.License)
+	if err != nil {
+		t.Fatalf("verify renewed JWT: %v", err)
+	}
+	if got := time.Duration(renewed.ExpiresAt-renewed.IssuedAt) * time.Second; got != 7*24*time.Hour {
+		t.Fatalf("configured TTL = %v, want 7d", got)
+	}
+}
+
+func TestAdminLicenseLevelTokenTTL(t *testing.T) {
+	f := setupLicenseFixture(t, "TESTORDER000004", "ADMT-ABCD-EFGH-JKMN", 1)
+	token := enableAdminAuth(t, f.srv)
+
+	publicPEM, privatePEM, err := license.GenerateKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+
+	// 1. 创建时指定 90 天。
+	res := doAuthedJSON(t, f.router, http.MethodPost, "/api/v1/admin/apps/sujiya/license-levels", token, map[string]any{
+		"name":         "pro90",
+		"publicKey":    publicPEM,
+		"privateKey":   privatePEM,
+		"tokenTtlDays": 90,
+	})
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", res.Code, res.Body.String())
+	}
+	var created store.LicenseLevel
+	if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	if created.TokenTTLDays != 90 {
+		t.Fatalf("created TokenTTLDays = %d, want 90", created.TokenTTLDays)
+	}
+
+	// 2. PUT 缺省 tokenTtlDays 且公私钥留空 → 沿用 90 天与原密钥。
+	res = doAuthedJSON(t, f.router, http.MethodPut, fmt.Sprintf("/api/v1/admin/license-levels/%d", created.ID), token, map[string]any{
+		"name":  "pro90",
+		"label": "九十天版",
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("update status=%d body=%s", res.Code, res.Body.String())
+	}
+	var updated store.LicenseLevel
+	if err := json.Unmarshal(res.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("decode update: %v", err)
+	}
+	if updated.TokenTTLDays != 90 {
+		t.Fatalf("updated TokenTTLDays = %d, want 90 (kept)", updated.TokenTTLDays)
+	}
+
+	// 3. 超范围 → 422 INVALID_TOKEN_TTL。
+	res = doAuthedJSON(t, f.router, http.MethodPut, fmt.Sprintf("/api/v1/admin/license-levels/%d", created.ID), token, map[string]any{
+		"name":         "pro90",
+		"tokenTtlDays": 0,
+	})
+	if res.Code != http.StatusUnprocessableEntity || !bytes.Contains(res.Body.Bytes(), []byte("INVALID_TOKEN_TTL")) {
+		t.Fatalf("invalid ttl status=%d body=%s", res.Code, res.Body.String())
 	}
 }
 

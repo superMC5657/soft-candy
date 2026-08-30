@@ -315,7 +315,12 @@ func (s *Server) deactivateLicense(c *gin.Context) {
 
 func (s *Server) signLicense(cdkRecord *store.CDK, level *store.LicenseLevel, deviceID, email string) (string, time.Time, error) {
 	now := time.Now()
-	expiresAt := now.Add(license.TokenTTL)
+	// 有效期由授权等级配置；脏数据（0/负值）兜底回全局默认。
+	ttl := time.Duration(level.TokenTTLDays) * 24 * time.Hour
+	if ttl <= 0 {
+		ttl = license.TokenTTL
+	}
+	expiresAt := now.Add(ttl)
 	claims := license.Claims{
 		Issuer:     license.Issuer,
 		Audience:   cdkRecord.AppSlug,

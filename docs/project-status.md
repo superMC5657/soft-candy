@@ -657,6 +657,23 @@ zffmpeg 客户端已按接入指南真实上报，服务端日志能看到 paylo
 - 本文件头部更新日期同步为 2026-08-31。其余文档（api.md / tracking-design.md / integration-guide /
   CONTEXT.md / adr）已随 08-29 之后的代码提交更新，经核查无滞后，本次不动。
 
+### 2.37 ✅ 激活令牌有效期（exp）按授权等级可配置（2026-08-31）
+
+原 exp 硬编码为 30 天（`internal/license.TokenTTL`），现改为管理端按授权等级配置
+`tokenTtlDays`（单位天，1~3650，默认 30），激活与在线续验签发时按所属等级计算：
+
+- 存储：`app_license_levels` 新增 `token_ttl_days INT NOT NULL DEFAULT 30`（schema.sql 含
+  `ADD COLUMN IF NOT EXISTS` 迁移，存量库重启后自动补列）；`store.LicenseLevel` 与
+  postgres/memory 两套 CRUD 同步该字段。
+- Admin API：`adminLicenseLevelReq` 增加 `tokenTtlDays`（`*int`），校验 1~3650
+  （`INVALID_TOKEN_TTL`）；PUT 缺省时沿用数据库现有值（与公私钥留空沿用语义一致）。
+- 签发：`internal/api/license.go` `signLicense` 改按 `level.TokenTTLDays` 计算，0/负值兜底回
+  `license.TokenTTL`（30 天）防脏数据。客户端契约不变——响应中 `expiresAt` 本来就动态返回，
+  客户端继续以 `expiresAt` 为准即可。
+- 管理端：`AdminLicenses.vue` 表单新增「令牌有效期（天）」数字输入，等级列表新增「有效期」列。
+- 文档：`docs/api.md`（license-level 请求体与 JWT exp 说明）、集成指南 3.4 离线策略建议
+  （不再写死 30 天，提醒以 `expiresAt` 为准）同步。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：

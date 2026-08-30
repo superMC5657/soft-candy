@@ -78,12 +78,15 @@ CREATE TABLE IF NOT EXISTS app_license_levels (
     public_key  TEXT NOT NULL,
     private_key TEXT NOT NULL,
     features    TEXT NOT NULL DEFAULT '',
+    token_ttl_days INT NOT NULL DEFAULT 30, -- 激活/续验签发的 JWT 有效期（天）
     enabled     BOOLEAN NOT NULL DEFAULT TRUE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (app_id, name)
 );
 
 CREATE INDEX IF NOT EXISTS idx_license_levels_app ON app_license_levels(app_id);
+
+ALTER TABLE app_license_levels ADD COLUMN IF NOT EXISTS token_ttl_days INT NOT NULL DEFAULT 30;
 
 CREATE TABLE IF NOT EXISTS activations (
     id          BIGSERIAL PRIMARY KEY,
