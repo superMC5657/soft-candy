@@ -3,7 +3,7 @@
 自营软件商店：免费下载 + 应用内解锁。销售自研桌面应用（首个接入方为看图王 image-viewer，Tauri 2 实现），商店侧提供产品展示、下单支付、自动发卡（CDK）、异步邮件送达（持久化队列，失败自动重试）、Ed25519 在线激活/续验、应用埋点接收（per-app token 鉴权 + 限流 + 管理端数据看板）与版本分发。
 
 - 前台：产品落地页（免费下载优先）、下单、订单结果、FAQ
-- 管理后台（`/admin`）：产品上架、发卡、订单/退款、版本发布、媒体上传、授权档位与密钥管理
+- 管理后台（`/admin`）：产品上架、发卡、订单/退款、版本发布、媒体上传、授权档位与密钥管理、数据看板（含留存分析）、邮件/埋点队列查看与重试
 
 ## 技术栈
 
@@ -64,7 +64,7 @@ pwsh scripts/dev.ps1        # 一键启动；-Stop 停止
 
 ## 数据库
 
-没有独立迁移工具：启动时自动执行 `sql/schema.sql`（全部 `CREATE TABLE IF NOT EXISTS`，幂等），apps 表为空时写入种子数据。表：`apps`、`app_features`、`orders`、`cdks`、`app_license_levels`、`activations`、`app_versions`。
+没有独立迁移工具：启动时自动执行 `sql/schema.sql`（全部 `CREATE TABLE IF NOT EXISTS`，幂等），apps 表为空时写入种子数据。表：`apps`、`app_features`、`orders`、`cdks`、`app_license_levels`、`activations`、`app_versions`、`tracking_events`（埋点）、`mail_outbox`（邮件队列）、`analytics_outbox`（埋点重试队列）。
 
 本地 PostgreSQL：`docker compose up -d`（postgres:16-alpine，带健康检查，数据落在 `postgres_data` 卷）。
 
@@ -108,10 +108,11 @@ soft-candy/
 │   ├── cdk/             # 激活码（CDK）生成与兑换
 │   ├── config/          # 环境变量与 .env 加载
 │   ├── license/         # Ed25519 授权签发/验签（多等级）
-│   ├── mail/            # 邮件发送（console / SMTP）
+│   ├── mail/            # 邮件发送（console / SMTP）+ 异步/持久化 outbox 队列
 │   ├── pay/             # 支付渠道（mock / 虎皮椒）与回调
+│   ├── storage/         # 安装包上传（local / 阿里云 OSS 签名直传）
 │   ├── store/           # PostgreSQL 存储（pgx，含幂等迁移与集成测试）
-│   └── analytics/       # 埋点接收接口（组件注册表）
+│   └── analytics/       # 埋点接收（组件注册表 + 通用 Session 组件）与持久化重试队列
 ├── web/                 # Vue3 前端（前台 + 管理后台）
 ├── sql/schema.sql       # 幂等建表语句
 ├── scripts/             # 开发与运维脚本（见下表）
@@ -145,3 +146,4 @@ soft-candy/
 | [docs/tracking-design.md](docs/tracking-design.md) | 埋点上报与解析设计 |
 | [docs/frontend-design.md](docs/frontend-design.md) | 前端设计：设计令牌、信息架构、各页说明 |
 | [docs/design/](docs/design/) | UI 草图（首页 / 详情 / 下单流程） |
+| [docs/llm-next-backlog/spec.md](docs/llm-next-backlog/spec.md) | 大模型可执行任务清单（A 类已全部落地，剩余项需人工凭据） |

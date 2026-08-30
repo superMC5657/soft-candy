@@ -1,23 +1,12 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-30
+> 更新日期：2026-08-31
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
 ## 文档索引
 
-| 文档 | 内容 |
-|---|---|
-| `README.md` | 仓库总览：定位、功能、技术栈、快速开始、配置、测试、构建、文档索引（2026-08-23 补写） |
-| `docs/consensus.md` | 需求共识（定位、商业模式、授权、分发、技术栈、MVP 范围、风险） |
-| `docs/frontend-design.md` | 前端设计文档（设计令牌、信息架构、各页线框说明） |
-| `docs/tracking-design.md` | 应用埋点上报与解析设计（接收 + canonical 落库 + 管理端看板 + 鉴权限流 + 导出 + 失败重试队列已实现） |
-| `docs/api-for-app/soft-candy-integration-guide.md` | **应用接入指南**（给需要上架到软糖铺的桌面应用，框架不限；2026-08-28 起合并为单文件自包含文档，文件名自明，可直接复制给接入方 / AI 编码助手实施）：0 使用说明 → 1 接入总览与上架前对齐事项 → 2 通用约定 → 3 授权激活/续验/注销 → 4 埋点上报 → 5 检查更新 → 6 image-viewer 参考实现 → 7 接入清单；2026-08-28 之前的 client-license.md / client-update.md / client-analytics.md 三文件结构已并入（见 2.31，旧文件仍在 git 历史） |
-| `docs/api.md` | API 契约（订单、支付、产品、管理后台；客户端接口为索引，细节在 `docs/api-for-app/`） |
-| ~~`docs/授权后端-Go多应用多Key方案.md`~~ | 方案文档已在 Ed25519 后端实现完成时删除（161d8ee），实现以代码与 `docs/api-for-app/`（授权章节）为准 |
-| `docs/design/` | UI 草图（首页 / 产品详情 / 下单发卡流程） |
-| `docker-compose.yml` | 本地开发 PostgreSQL |
-| `scripts/` | 开发辅助（`dev.ps1` 一键启停环境、TOTP 动态码打印、管理端 e2e 验证脚本） |
+全仓文档导航统一见根 [README.md](../README.md) 的「文档索引」一节，此处不再重复维护。
 
 ## 1. 总体进度概览
 
@@ -652,6 +641,22 @@ zffmpeg 客户端已按接入指南真实上报，服务端日志能看到 paylo
 - 生产部署要求（见 §4.4）：系统 PostgreSQL 配置 `timezone='Asia/Shanghai'`，Go 服务 systemd
   单元可加 `Environment=TZ=Asia/Shanghai`（代码已强制，双保险）。
 
+### 2.36 ✅ 文档去冗余整理（2026-08-31）
+
+全仓文档对照代码现状核查后做一轮去冗余，原则：同一信息只在一处维护，其余改为指针。
+
+- **文档索引收敛到 README**：本文件头部与 README 各维护一份文档索引，内容高度重叠；本文件的索引表
+  删除，改为指向 README「文档索引」。§5「仓库结构」同理与 README「目录结构」重复且已落后实际
+  （缺 `internal/license/`、`internal/storage/`），一并删除改为指针。
+- **README 补齐滞后事实**：数据库表清单补 `tracking_events` / `mail_outbox` / `analytics_outbox`；
+  目录树补 `internal/storage/` 并更新 mail / analytics / store 注释；管理后台描述补数据看板与
+  邮件/埋点队列页；文档索引补 `docs/llm-next-backlog/spec.md` 条目。
+- **修正失效引用**：§4.5、§4.7、§6 中指向 2026-08-28 已合并删除的 `client-license.md` /
+  `client-analytics.md` 的活引用改为 `docs/api-for-app/soft-candy-integration-guide.md` 对应章节；
+  §2 历史条目中的旧文件名引用按 2.31 约定保留不改史实。
+- 本文件头部更新日期同步为 2026-08-31。其余文档（api.md / tracking-design.md / integration-guide /
+  CONTEXT.md / adr）已随 08-29 之后的代码提交更新，经核查无滞后，本次不动。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：
@@ -752,7 +757,7 @@ go build -o .dev/backend.exe .
   第二个接入方 zffmpeg 走通用 Session 组件落库（见 2.34）
 - 未完成：~~更丰富看板维度（留存分析）~~（已随 2.30 完成：cohort = 设备首次活跃日的每日留存表）；
   ~~Web/Wails SDK、外部平台导出~~（已明确不做，
-  见 4.7：客户端直接按 `docs/api-for-app/client-analytics.md` 协议上报，埋点仅服务本店看板）；
+  见 4.7：客户端直接按接入指南埋点章节上报，埋点仅服务本店看板）；
   zffmpeg 自有字段（events 页面访问 / presets 等）进看板 byFeature 暂不做，数据已在 payload JSONB 中按需可查
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~
@@ -770,7 +775,7 @@ go build -o .dev/backend.exe .
 | 7 天无理由退货 | 虚拟商品，人工特殊退款已覆盖 |
 | 商店桌面客户端（wails 打包前台） | 架构预留，不进 MVP |
 | 代码签名 | 证书采购后，消除 SmartScreen 警告 |
-| Web/Wails 埋点 SDK | 客户端按 `docs/api-for-app/client-analytics.md` 协议直接 HTTP 上报（image-viewer 已按此接入），不再封装 SDK |
+| Web/Wails 埋点 SDK | 客户端按 `docs/api-for-app/soft-candy-integration-guide.md` 埋点章节协议直接 HTTP 上报（image-viewer 已按此接入），不再封装 SDK |
 | 外部平台 / Webhook 埋点投递（外部 Sink） | 埋点仅服务本店管理看板（`tracking_events` + 看板 + 失败重试队列），无第三方分析诉求 |
 
 ### 4.8 大模型下一步候选清单（2026-08-26 A 类已落地）
@@ -781,28 +786,11 @@ go build -o .dev/backend.exe .
 
 ## 5. 仓库结构
 
-```
-soft-candy/
-├── main.go                  # 入口：go:embed 前端产物与 schema，优雅关停
-├── docker-compose.yml       # 本地 PostgreSQL
-├── sql/schema.sql           # 建表脚本（启动自动迁移，幂等）
-├── internal/
-│   ├── api/                 # HTTP 层：前台 + 管理后台 handlers、结算、限流
-│   ├── analytics/           # 埋点组件注册表 + image-viewer / 通用 session 解析组件
-│   ├── auth/                # TOTP + JWT（纯标准库）+ 单测
-│   ├── cdk/                 # CDK 生成
-│   ├── config/              # 环境变量配置
-│   ├── mail/                # 邮件抽象：console / smtp
-│   ├── pay/                 # 支付抽象：mock / hupijiao
-│   └── store/               # 存储抽象：memory / postgres + 种子数据
-├── scripts/                 # totcp（动态码）、e2e-admin.ps1（全链路验证）
-├── web/                     # Vue3 工程：前台五页 + /admin 管理后台
-└── docs/                    # 共识、设计文档、API 契约、草图、本文档
-```
+统一见根 [README.md](../README.md) 的「目录结构」一节，此处不再重复维护。
 
 ## 6. 风险备忘
 
 共识第 7 节风险（虎皮椒平台风险、SmartScreen 转化率、个人 SMTP 限额）继续有效；
 新增：虎皮椒**退款接口**参数按文档推断，实测前不可用于真实资金操作；
 管理端凭据目前以开发值运行，上生产前必须全部替换为环境变量固化的强凭据；
-授权等级「停用」仅阻止新激活（activate 返回 403 `LEVEL_DISABLED`），已激活设备续验照常用该等级密钥续签——**有意设计而非遗漏**，语义已写入 `docs/api-for-app/client-license.md`。
+授权等级「停用」仅阻止新激活（activate 返回 403 `LEVEL_DISABLED`），已激活设备续验照常用该等级密钥续签——**有意设计而非遗漏**，语义已写入 `docs/api-for-app/soft-candy-integration-guide.md` 授权激活章节。
