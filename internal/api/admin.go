@@ -53,6 +53,7 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			authed.POST("/apps/:slug/license-levels/generate", s.adminGenerateLicenseLevel)
 			authed.PUT("/license-levels/:id", s.adminUpdateLicenseLevel)
 			authed.DELETE("/license-levels/:id", s.adminDeleteLicenseLevel)
+			authed.POST("/license-keypairs/generate", s.adminGenerateKeypair)
 			authed.POST("/license-keypairs/validate", s.adminValidateKeyPair)
 			authed.GET("/apps/:slug/activations", s.adminListActivations)
 			authed.GET("/apps/:slug/recent-activations", s.adminListRecentActivations)

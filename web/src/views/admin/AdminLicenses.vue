@@ -1,20 +1,21 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useAppSlugParam } from '../../composables/useAppSlugParam'
 import {
   listApps,
   listLicenseLevels,
   createLicenseLevel,
-  generateLicenseLevel,
   updateLicenseLevel,
   deleteLicenseLevel,
   validateKeyPair,
+  generateKeypair,
   listActivations,
   listRecentActivations,
   unbindActivation
 } from '../../api/admin'
 
 const apps = ref([])
-const slug = ref('')
+const { slug, resolveSlug } = useAppSlugParam()
 const levels = ref([])
 const notice = ref('')
 const noticeKind = ref('ok')
@@ -59,7 +60,10 @@ const currentActivations = computed(() => (cdkInfo.value ? activations.value : p
 async function loadApps() {
   try {
     apps.value = await listApps()
-    if (!slug.value && apps.value.length > 0) slug.value = apps.value[0].slug
+    const prev = slug.value
+    slug.value = resolveSlug(apps.value)
+    // 选中值未变化时 watch 不会触发，返回 true 让调用方补一次数据加载
+    return slug.value === prev
   } catch (e) {
     show(e.message ?? '加载失败', 'err')
   }
@@ -136,12 +140,11 @@ async function submit() {
 async function generate() {
   formError.value = ''
   saving.value = true
-  const payload = { ...form, features: toFeatures(form.features) }
   try {
-    const level = await generateLicenseLevel(slug.value, payload)
-    show(`已生成并保存：${level.label || level.name}`)
-    editing.value = false
-    loadLevels()
+    const kp = await generateKeypair()
+    form.publicKey = kp.publicKey
+    form.privateKey = kp.privateKey
+    show('已生成密钥对，填完名称等信息后点「保存」入库')
   } catch (e) {
     formError.value = e.message ?? '生成失败'
   } finally {
@@ -236,8 +239,13 @@ watch(slug, () => {
   loadRecent()
 })
 
-onMounted(() => {
-  loadApps()
+onMounted(async () => {
+  const unchanged = await loadApps()
+  if (unchanged) {
+    // URL ?app= 参数使 slug 初始即为选中值、watch 未触发，手动补一次加载
+    loadLevels()
+    loadRecent()
+  }
 })
 </script>
 
@@ -300,7 +308,7 @@ onMounted(() => {
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" @click="editing = false">取消</button>
           <button type="button" class="btn btn-secondary" @click="checkKeyPair" :disabled="saving">验证密钥对</button>
-          <button type="button" class="btn btn-secondary" @click="generate" :disabled="saving">生成并保存</button>
+          <button type="button" class="btn btn-secondary" @click="generate" :disabled="saving">生成</button>
           <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
         </div>
       </form>

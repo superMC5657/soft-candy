@@ -1,9 +1,10 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
+import { useAppSlugParam } from '../../composables/useAppSlugParam'
 import { listApps, listVersions, publishVersion, deleteVersion, uploadBinary } from '../../api/admin'
 
 const apps = ref([])
-const slug = ref('')
+const { slug, resolveSlug } = useAppSlugParam()
 const versions = ref([])
 const notice = ref('')
 const noticeKind = ref('ok')
@@ -24,7 +25,7 @@ const formError = ref('')
 async function loadApps() {
   try {
     apps.value = await listApps()
-    if (!slug.value && apps.value.length > 0) slug.value = apps.value[0].slug
+    slug.value = resolveSlug(apps.value)
   } catch (e) {
     show(e.message ?? '加载失败', 'err')
   }

@@ -235,6 +235,17 @@ func (s *Server) adminDeleteLicenseLevel(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
+// adminGenerateKeypair 生成一对 Ed25519 密钥（PEM），仅返回不落库；
+// 管理端表单「生成」按钮用，入库仍走等级创建/更新接口。
+func (s *Server) adminGenerateKeypair(c *gin.Context) {
+	publicKey, privateKey, err := license.GenerateKeyPair()
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"publicKey": publicKey, "privateKey": privateKey})
+}
+
 func (s *Server) adminValidateKeyPair(c *gin.Context) {
 	var req struct {
 		PublicKey  string `json:"publicKey"`

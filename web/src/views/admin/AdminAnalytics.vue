@@ -1,14 +1,27 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useAppSlugParam } from '../../composables/useAppSlugParam'
 import { exportAnalytics, getAnalyticsRetention, getAnalyticsSummary, listApps } from '../../api/admin'
 
+const route = useRoute()
+const router = useRouter()
 const apps = ref([])
-const slug = ref('') // 空 = 全部应用
-const days = ref(14)
+const { slug, resolveSlug } = useAppSlugParam({ fallbackFirst: false }) // 空 = 全部应用
 const summary = ref(null)
 const retention = ref(null)
 const error = ref('')
 const loading = ref(false)
+
+// 时间范围与 URL ?days= 双向同步；缺省/非法值回落默认 7 天（第一个选项）
+const DAY_OPTIONS = [7, 14, 30]
+const days = ref(DAY_OPTIONS.includes(Number(route.query.days)) ? Number(route.query.days) : 7)
+watch(days, (val) => {
+  const query = { ...route.query }
+  if (DAY_OPTIONS.includes(val) && val !== 7) query.days = String(val)
+  else delete query.days
+  router.replace({ query })
+})
 
 // 留存观察点列（与后端 store.retentionDays 一致）
 const retentionDays = [1, 3, 7, 14, 30]
@@ -16,6 +29,7 @@ const retentionDays = [1, 3, 7, 14, 30]
 async function loadApps() {
   try {
     apps.value = await listApps()
+    slug.value = resolveSlug(apps.value) // URL 参数指向的产品不存在时清回「全部应用」
   } catch (e) {
     error.value = e.message ?? '加载产品失败'
   }

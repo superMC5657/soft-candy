@@ -228,6 +228,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `POST` | `/admin/apps/{slug}/license-levels/generate` | 生成并保存一对 Ed25519 密钥：`{ name, label?, description?, features?, tokenTtlDays?, enabled? }` |
 | `PUT` | `/admin/license-levels/{id}` | 更新授权等级；留空公钥/私钥表示沿用原密钥，缺省 `tokenTtlDays` 表示沿用原有效期 |
 | `DELETE` | `/admin/license-levels/{id}` | 删除授权等级 |
+| `POST` | `/admin/license-keypairs/generate` | 生成一对 Ed25519 密钥（PEM）仅返回不落库，供管理端表单「生成」按钮使用 |
 | `POST` | `/admin/license-keypairs/validate` | 校验 `{ publicKey, privateKey }` 是否为匹配的 Ed25519 密钥对 |
 | `GET` | `/admin/apps/{slug}/activations?code=` | 查询激活码的设备绑定与已用次数 |
 | `GET` | `/admin/apps/{slug}/recent-activations?limit=100` | 该应用最近激活记录（按激活时间倒序，默认/上限 100 条，`limit` 1..100），供设备绑定页未查询状态展示 |
