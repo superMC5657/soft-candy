@@ -32,7 +32,7 @@
 | 邮件送达 CDK | ✅ 已完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；真实授权码已实测（2026-08-25 前，QQ 邮箱成功送达收件箱，`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
-| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流 + 留存分析完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）与按日留存分析（见 2.30）；per-app token 鉴权与频率限制已完成（见 2.19） |
+| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流 + 留存分析完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）与按日留存分析（见 2.30）；per-app token 鉴权与频率限制已完成（见 2.19）；第二个接入方 zffmpeg 已走通用 Session 组件落库（见 2.34） |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -596,6 +596,62 @@ image-viewer（仓库 `Z:\rust_workplace\image-viewer`，origin `superMC5657/ima
 前台「免费下载」按钮按最新 `stable` + `windows` 派生（见 2.26）正常展示下载入口；
 后续版本迭代沿用同一发布流程（版本发布表单填 GitHub Release 安装包链接，sourceType=github）。
 
+### 2.33 ✅ 埋点 Token 重新生成二次确认（2026-08-31）
+
+原「埋点 Token」按钮点击即无条件重新生成，容易误触导致旧 token 失效、客户端上报 401。改为两段式：
+
+- **无 token 的产品**：点击按钮直接生成并弹窗展示（行为不变）；
+- **已有 token 的产品**：点击按钮先弹出确认弹窗，明确提示"旧 token 将立即失效、使用旧 token 的客户端上报返回 401、需更新客户端配置"，须在弹窗内手动点击「重新生成」才会调用生成接口，点「取消」/关闭弹窗不产生任何变更。
+
+改动仅前端 `web/src/views/admin/AdminApps.vue`（`openTokenFlow` 分流 + 确认弹窗 + 生成成功后同步本地列表的 `analyticsToken`，保证下次点击走确认分支）；后端接口与测试不变。`npm run build` 与 `go test ./...` 全绿。
+同日微调：token 展示弹窗「复制」按钮原来继承全局 `.btn` 尺寸（44px 高），与「完成」按钮（38px 高）不一致——
+将弹窗按钮的尺寸覆盖规则同时应用到 `.token-row .btn`，两个按钮现在同尺寸且随 `.token-row` 纵向居中对齐。
+
+### 2.34 ✅ zffmpeg 埋点接入通用 Session 组件，看板可见（2026-08-31）
+
+zffmpeg 客户端已按接入指南真实上报，服务端日志能看到 payload，但数据看板查不到 zffmpeg 会话。
+根因：`main.go` 只给 image-viewer 注册了组件，zffmpeg 走默认 Logger（只打印不落库 `tracking_events`）。
+
+- 新增通用会话组件 `internal/analytics/session.go`（`analytics.Session`）：解析与 image-viewer
+  一致的公共字段（deviceId / licenseStatus / version / os / arch / sessionStart / sessionEnd），
+  打印 `[analytics][session]` 日志并产出 canonical Event，走与 image-viewer 共享的 Sink 链路
+  （落库失败 → `analytics_outbox` 排队重试）；`main.go` 提取共享 sink 闭包并注册 `zffmpeg`。
+- **自有字段只落库不聚合**：zffmpeg 的 `events` / `presets` / `ffmpegDownloaded` 等完整原始 payload
+  原样存 `tracking_events.payload`（JSONB），后续按需分析；本次不改看板聚合 SQL，数据库 schema 零改动。
+- 协议相同的新应用今后接入只需 `main.go` 注册一行 `Register("<slug>", analytics.NewSession())`。
+- 单测 `session_test.go` 四组（日志字段 / canonical Event / 未知字段容忍 / 非法 JSON），
+  `go test ./...` 全绿；客户端与看板前端零改动。设计说明见 `docs/tracking-design.md` §4.1、
+  `.scratch/zffmpeg-analytics-session/spec.md`。
+
+### 2.35 ✅ 全项目时间口径统一北京时间（2026-08-31）
+
+问题：日志显示北京时间，但数据库里的 `timestamptz` 显示为 UTC，且看板 `DATE_TRUNC` 按日切分
+比北京时间早 8 小时（每日趋势把北京时间 0:00–8:00 的会话算进前一天）。根因：postgres 容器
+默认 UTC 时区；Go 进程本地时区依赖宿主机（生产部署可能不是北京时间）。
+
+- `main.go`：启动时 `time.LoadLocation("Asia/Shanghai")` 并设置 `time.Local`（`import _ "time/tzdata"`
+  内嵌时区库，精简 Linux 部署环境也可加载），日志、看板自然日窗口、outbox 退避等本地时间运算
+  不再随宿主机漂移。
+- `docker-compose.yml`：postgres 容器加 `TZ=Asia/Shanghai` + `PGTZ=Asia/Shanghai`，并加
+  `command: postgres -c timezone=Asia/Shanghai -c log_timezone=Asia/Shanghai`。
+  **踩坑记录（2026-08-31 补充）**：数据卷若在 UTC 时期初始化，`initdb` 会把 `timezone=UTC`
+  写进数据目录里的 `postgresql.conf`，且换容器/设 `TZ` 环境变量都不会更新它（`TZ` 只在首次
+  initdb 时生效）。当时的 `SHOW timezone` = `Asia/Shanghai` 其实是容器内 `PGTZ` 环境变量让
+  psql 客户端在连接时自行上报的会话时区（pg_settings.source=client），掩盖了服务端默认仍为
+  UTC 的事实；Go 后端连接不上报时区，看板 `DATE_TRUNC` 依旧按 UTC 切天（北京时间 0:00–8:00
+  归前一天）。已对现有数据卷 `ALTER SYSTEM SET timezone/log_timezone = 'Asia/Shanghai'` +
+  `pg_reload_conf()` 修复（写入卷内 `postgresql.auto.conf`，重启保持）；compose `command`
+  参数优先级最高，保证未来换卷/重建也强制北京时区。
+- 客户端显示注意：DataGrip/GoLand 的数据库面板从 2021.1 起故意把 JDBC 连接的 JVM 默认时区
+  设为 UTC，pgjdbc 又会把客户端 JVM 时区写进启动包覆盖服务端默认（pgjdbc #2927），所以 IDE
+  面板显示 UTC 与服务端无关，需在数据源 Options → Time zone 设 `Asia/Shanghai`（或 Advanced →
+  vmOptions 加 `-Duser.timezone=Asia/Shanghai`）后重连。本机已直接在用户级
+  `%APPDATA%\JetBrains\GoLand2026.1\goland64.exe.vmoptions` 追加该参数（2026-08-31），重启 GoLand 后生效。
+- 存储层注释与文档口径同步（`tracking-design.md` §6.1）。**`timestamptz` 存的是绝对时刻，
+  历史数据无需迁移**，只影响展示与按日切分。
+- 生产部署要求（见 §4.4）：系统 PostgreSQL 配置 `timezone='Asia/Shanghai'`，Go 服务 systemd
+  单元可加 `Environment=TZ=Asia/Shanghai`（代码已强制，双保险）。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：
@@ -681,7 +737,8 @@ go build -o .dev/backend.exe .
 ### 4.4 生产部署（共识第 5 节）
 
 - 已备案域名 + Nginx 反代 + acme 自动 HTTPS
-- PostgreSQL 系统服务、商店二进制 systemd 托管
+- PostgreSQL 系统服务（配置 `timezone='Asia/Shanghai'`，与全项目北京时间口径一致，见 2.35）、systemd 托管
+- Go 服务 systemd 单元建议加 `Environment=TZ=Asia/Shanghai`（main.go 已强制北京时间，双保险）
 - 环境变量固化（管理员凭据、JWT 密钥、支付与 SMTP 凭据）
 - 单二进制构建流水线：`cd web && npm run build` → `go build`
 
@@ -691,10 +748,12 @@ go build -o .dev/backend.exe .
 - 已完成：`/api/v1/apps/:slug/analytics` 路由、`internal/analytics` 组件注册表、
   首个客户端（看图王）会话统计真实上报（见 2.16）、canonical event 落库 `tracking_events` +
   管理端数据看板（见 2.18）、per-app token 埋点鉴权与频率限制（见 2.19）、
-  落库失败重试队列 analytics_outbox（见 2.27）、按日留存分析（见 2.30）
+  落库失败重试队列 analytics_outbox（见 2.27）、按日留存分析（见 2.30）、
+  第二个接入方 zffmpeg 走通用 Session 组件落库（见 2.34）
 - 未完成：~~更丰富看板维度（留存分析）~~（已随 2.30 完成：cohort = 设备首次活跃日的每日留存表）；
   ~~Web/Wails SDK、外部平台导出~~（已明确不做，
-  见 4.7：客户端直接按 `docs/api-for-app/client-analytics.md` 协议上报，埋点仅服务本店看板）
+  见 4.7：客户端直接按 `docs/api-for-app/client-analytics.md` 协议上报，埋点仅服务本店看板）；
+  zffmpeg 自有字段（events 页面访问 / presets 等）进看板 byFeature 暂不做，数据已在 payload JSONB 中按需可查
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~
 
@@ -729,7 +788,7 @@ soft-candy/
 ├── sql/schema.sql           # 建表脚本（启动自动迁移，幂等）
 ├── internal/
 │   ├── api/                 # HTTP 层：前台 + 管理后台 handlers、结算、限流
-│   ├── analytics/           # 埋点组件注册表 + image-viewer 日志解析组件
+│   ├── analytics/           # 埋点组件注册表 + image-viewer / 通用 session 解析组件
 │   ├── auth/                # TOTP + JWT（纯标准库）+ 单测
 │   ├── cdk/                 # CDK 生成
 │   ├── config/              # 环境变量配置
