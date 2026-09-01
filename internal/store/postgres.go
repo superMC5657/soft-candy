@@ -97,7 +97,7 @@ func (s *PostgresStore) GetAppBySlug(ctx context.Context, slug string) (*App, er
 func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any) ([]App, error) {
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
 		SELECT a.id, a.slug, a.name, a.category, a.tagline, a.description, a.price, a.accent, a.cover_image_url, a.on_sale,
-		       a.activation_limit, a.default_license_level, a.analytics_token
+		       a.activation_limit, a.analytics_token
 		FROM apps a %s`, where), args...)
 	if err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any
 	ids := make([]int64, 0)
 	for rows.Next() {
 		var a App
-		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.CoverImageURL, &a.OnSale, &a.ActivationLimit, &a.DefaultLicenseLevel, &a.AnalyticsToken); err != nil {
+		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.Category, &a.Tagline, &a.Description, &a.Price, &a.Accent, &a.CoverImageURL, &a.OnSale, &a.ActivationLimit, &a.AnalyticsToken); err != nil {
 			return nil, err
 		}
 		a.Features = []Feature{}
@@ -144,9 +144,9 @@ func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any
 
 func (s *PostgresStore) CreateOrder(ctx context.Context, o *Order) error {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO orders (order_no, app_id, email, price, status)
-		 VALUES ($1, $2, $3, $4, 'pending') RETURNING id, created_at`,
-		o.OrderNo, o.AppID, o.Email, o.Price,
+		`INSERT INTO orders (order_no, app_id, email, price, status, license_level)
+		 VALUES ($1, $2, $3, $4, 'pending', $5) RETURNING id, created_at`,
+		o.OrderNo, o.AppID, o.Email, o.Price, o.LicenseLevel,
 	).Scan(&o.ID, &o.CreatedAt)
 	return err
 }
@@ -156,7 +156,7 @@ func (s *PostgresStore) GetOrderByNo(ctx context.Context, orderNo string) (*Orde
 	err := s.pool.QueryRow(ctx,
 		`SELECT o.id, o.order_no, o.app_id, a.slug, a.name, o.email, o.price, o.status, o.created_at, o.paid_at,
 		        COALESCE(c.code, ''), COALESCE(c.max_devices, a.activation_limit),
-		        COALESCE(c.license_level, a.default_license_level)
+		        COALESCE(c.license_level, o.license_level)
 		 FROM orders o
 		 JOIN apps a ON a.id = o.app_id
 		 LEFT JOIN cdks c ON c.order_id = o.id AND c.revoked = FALSE
@@ -295,10 +295,10 @@ func (s *PostgresStore) insertAppFeatures(ctx context.Context, app *App) error {
 
 func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, cover_image_url, on_sale, activation_limit, default_license_level, analytics_token)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+		`INSERT INTO apps (slug, name, category, tagline, description, price, accent, cover_image_url, on_sale, activation_limit, analytics_token)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
 		app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-		app.Price, app.Accent, app.CoverImageURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
+		app.Price, app.Accent, app.CoverImageURL, app.OnSale, app.ActivationLimit,
 		app.AnalyticsToken,
 	).Scan(&app.ID)
 	if isUniqueViolation(err) {
@@ -313,10 +313,10 @@ func (s *PostgresStore) CreateApp(ctx context.Context, app *App) error {
 func (s *PostgresStore) UpdateApp(ctx context.Context, app *App) error {
 	err := s.pool.QueryRow(ctx,
 		`UPDATE apps SET name=$2, category=$3, tagline=$4, description=$5, price=$6, accent=$7, cover_image_url=$8, on_sale=$9,
-		 activation_limit=$10, default_license_level=$11
+		 activation_limit=$10
 		 WHERE slug=$1 RETURNING id`,
 		app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-		app.Price, app.Accent, app.CoverImageURL, app.OnSale, app.ActivationLimit, app.DefaultLicenseLevel,
+		app.Price, app.Accent, app.CoverImageURL, app.OnSale, app.ActivationLimit,
 	).Scan(&app.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -385,7 +385,7 @@ func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order,
 	rows, err := s.pool.Query(ctx, `
 		SELECT o.id, o.order_no, o.app_id, a.slug, a.name, o.email, o.price, o.status, o.created_at, o.paid_at,
 		       COALESCE(c.code, ''), COALESCE(c.max_devices, a.activation_limit),
-		       COALESCE(c.license_level, a.default_license_level)
+		       COALESCE(c.license_level, o.license_level)
 		FROM orders o
 		JOIN apps a ON a.id = o.app_id
 		LEFT JOIN cdks c ON c.order_id = o.id AND c.revoked = FALSE

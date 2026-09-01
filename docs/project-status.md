@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-08-31
+> 更新日期：2026-09-01
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -719,6 +719,32 @@ AdminLicenses 在 onMounted 手动补一次列表加载。
   作为 API 契约向后兼容，前端已不再调用）。
 - 表单「生成」按钮：点击后密钥对填入公钥/私钥输入框，用户填完名称、能力等信息后自行
   「保存」入库，保存前可用「验证密钥对」核对。
+
+### 2.41 ✅ 移除产品级默认授权等级，订单等级改由下单请求指定（2026-09-01）
+
+为接入多等级（pro / ultra…）铺路：`defaultLicenseLevel` 只是下单链路的等级来源，
+会掩盖「产品实际有哪些可购等级」。移除后等级语义完全收敛到授权等级表：
+
+- **schema**：`apps.default_license_level` 列删除；`orders` 新增 `license_level` 列
+  （下单请求 `level` 落库）。存量订单一次性回填 `'pro'`（历史上唯一等级来源即默认值 'pro'）。
+- **下单**：`POST /api/v1/orders` 必填 `level`，服务端校验该产品下此等级存在且启用
+  （`INVALID_LEVEL` / `LEVEL_NOT_FOUND` / `LEVEL_DISABLED`），写入订单；结算与补发
+  卡密不再兜底 `'pro'`，等级缺失视为脏数据直接报错。
+- **公开接口**：`GET /apps/{slug}` 新增 `licenseLevels` 摘要（仅启用项，只含
+  name/label/description，不含密钥），下单页据此渲染等级选择；无启用等级时前端禁用下单。
+- **前端**：BuyPage 新增授权等级选择（默认选中第一个可购等级，仅 UI 预选）；
+  AdminApps 上架/编辑表单删除「默认授权等级」字段；`createOrder` 请求携带 `level`。
+- **管理端**：应用创建/编辑请求体删除 `defaultLicenseLevel` 字段（API 不兼容变更）。
+- **验证**：`internal/api/order_level_test.go` 覆盖缺 level / 等级不存在 / 等级停用 /
+  成功下单落库 / 公开等级不泄密钥；`go test ./...` 全绿，`web` 构建通过；
+  e2e-admin.ps1 调整为登录 → 生成等级 → 下单（带 level）顺序。
+- **接入文档**：`docs/api-for-app/soft-candy-integration-guide.md` 同步更新（头部变更提示、
+  上架对齐清单、3.2 `level` 字段多等级建议、3.4 离线验签按等级选公钥、第 7 节检查清单），
+  并同步至 zffmpeg 仓库副本 `docs/soft-candy-integration-guide.md`。
+
+后续（未做，已登记 `docs/llm-next-backlog/spec.md` C 节候选）：客户端（zffmpeg 等）侧
+配合改造——激活请求传空 level 由服务端按激活码等级签发、离线验签按令牌内 level 查
+`licensePublicKeys` 表选公钥。
 
 ## 3. 当前本地运行方式
 

@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS apps (
     cover_image_url TEXT NOT NULL DEFAULT '', -- 封面图，空=前台自动生成示意窗口
     on_sale      BOOLEAN NOT NULL DEFAULT TRUE,
     activation_limit     INT NOT NULL DEFAULT 2,
-    default_license_level TEXT NOT NULL DEFAULT 'pro',
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -22,7 +21,8 @@ CREATE TABLE IF NOT EXISTS apps (
 ALTER TABLE apps DROP COLUMN IF EXISTS download_url;
 
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 2;
-ALTER TABLE apps ADD COLUMN IF NOT EXISTS default_license_level TEXT NOT NULL DEFAULT 'pro';
+-- 迁移：产品级默认授权等级已废弃（2026-08-27），订单等级改由下单请求 level 指定并落库于 orders.license_level。
+ALTER TABLE apps DROP COLUMN IF EXISTS default_license_level;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS cover_image_url TEXT NOT NULL DEFAULT '';
 -- 埋点上报鉴权 token：空 = 不校验（兼容已接入客户端）；管理后台生成后，
 -- 客户端上报须携带 Authorization: Bearer <token>，否则 401（见 docs/tracking-design.md）
@@ -46,9 +46,15 @@ CREATE TABLE IF NOT EXISTS orders (
     email      TEXT NOT NULL,
     price      NUMERIC(10, 2) NOT NULL,
     status     TEXT NOT NULL DEFAULT 'pending', -- pending | paid | expired | refunded
+    license_level TEXT NOT NULL DEFAULT '', -- 授权等级，下单请求 level 指定（服务端校验存在且启用）
     paid_at    TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 迁移：订单等级改由下单请求指定（2026-08-27）。存量订单均产生于
+-- default_license_level='pro' 时期（唯一等级来源），回填 'pro' 保持可结算。
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS license_level TEXT NOT NULL DEFAULT '';
+UPDATE orders SET license_level = 'pro' WHERE license_level = '';
 
 CREATE INDEX IF NOT EXISTS idx_orders_status_created ON orders(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(email);

@@ -27,7 +27,6 @@ const emptyForm = () => ({
   coverImageUrl: '',
   onSale: true,
   activationLimit: 2,
-  defaultLicenseLevel: 'pro',
   features: []
 })
 
@@ -206,7 +205,6 @@ onMounted(load)
             <th>分类</th>
             <th>价格</th>
             <th>激活上限</th>
-            <th>默认等级</th>
             <th>状态</th>
             <th>操作</th>
           </tr>
@@ -220,7 +218,6 @@ onMounted(load)
             <td>{{ app.category }}</td>
             <td>¥{{ app.price }}</td>
             <td>{{ app.activationLimit }}</td>
-            <td>{{ app.defaultLicenseLevel }}</td>
             <td>
               <span class="tag" :class="app.onSale ? 'on' : 'off'">{{ app.onSale ? '在售' : '已下架' }}</span>
             </td>
@@ -301,10 +298,6 @@ onMounted(load)
         <label>
           <span>单个激活码可用次数</span>
           <input v-model.number="form.activationLimit" type="number" min="1" max="100" required />
-        </label>
-        <label>
-          <span>默认授权等级</span>
-          <input v-model="form.defaultLicenseLevel" placeholder="如 pro" required />
         </label>
       </div>
       <label class="full">

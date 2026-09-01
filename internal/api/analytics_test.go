@@ -30,7 +30,6 @@ func TestAnalyticsEndpointLogsImageViewerPayload(t *testing.T) {
 		Accent:              "#0071E3",
 		OnSale:              true,
 		ActivationLimit:     2,
-		DefaultLicenseLevel: "pro",
 		Features:            []store.Feature{},
 	}
 	if err := st.CreateApp(ctx, app); err != nil {

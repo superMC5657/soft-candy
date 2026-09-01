@@ -46,14 +46,23 @@ type App struct {
 	// DownloadURL 是前台「免费下载」入口地址，不再手填落库：
 	// 公开接口（listApps/getApp）运行时由 app_versions 最新 stable(windows) 版本派生，
 	// 无任何已发布版本时为空（前台隐藏下载按钮）。
-	DownloadURL         string    `json:"downloadUrl"`
-	OnSale              bool      `json:"onSale"`
-	ActivationLimit     int       `json:"activationLimit"`
-	DefaultLicenseLevel string    `json:"defaultLicenseLevel"`
-	Features            []Feature `json:"features"`
+	DownloadURL     string    `json:"downloadUrl"`
+	OnSale          bool      `json:"onSale"`
+	ActivationLimit int       `json:"activationLimit"`
+	Features        []Feature `json:"features"`
+	// LicenseLevels 是公开给前台的授权等级摘要（不含密钥，仅启用项），由公开
+	// getApp 运行时填充，不落库；管理端与列表接口不填充。
+	LicenseLevels []LicenseLevelPublic `json:"licenseLevels,omitempty"`
 	// AnalyticsToken 是埋点上报鉴权 token（空 = 不校验，兼容已接入客户端）。
 	// 仅管理端可见（ListAllApps）；公开 listApps/getApp 返回前会被剥离。
 	AnalyticsToken string `json:"analyticsToken,omitempty"`
+}
+
+// LicenseLevelPublic 是公开接口输出的授权等级摘要（不含 Ed25519 密钥对）。
+type LicenseLevelPublic struct {
+	Name        string `json:"name"`
+	Label       string `json:"label"`
+	Description string `json:"description"`
 }
 
 type Order struct {
@@ -73,17 +82,17 @@ type Order struct {
 }
 
 type LicenseLevel struct {
-	ID          int64     `json:"id"`
-	AppSlug     string    `json:"appSlug"`
-	Name        string    `json:"name"`
-	Label       string    `json:"label"`
-	Description string    `json:"description"`
-	PublicKey   string    `json:"publicKey"`
-	PrivateKey  string    `json:"privateKey"`
-	Features    []string  `json:"features"`
-	TokenTTLDays int      `json:"tokenTtlDays"` // 激活/续验签发的 JWT 有效期（天）
-	Enabled     bool      `json:"enabled"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID           int64     `json:"id"`
+	AppSlug      string    `json:"appSlug"`
+	Name         string    `json:"name"`
+	Label        string    `json:"label"`
+	Description  string    `json:"description"`
+	PublicKey    string    `json:"publicKey"`
+	PrivateKey   string    `json:"privateKey"`
+	Features     []string  `json:"features"`
+	TokenTTLDays int       `json:"tokenTtlDays"` // 激活/续验签发的 JWT 有效期（天）
+	Enabled      bool      `json:"enabled"`
+	CreatedAt    time.Time `json:"createdAt"`
 }
 
 type CDK struct {

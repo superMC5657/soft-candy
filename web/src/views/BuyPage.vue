@@ -9,16 +9,25 @@ const route = useRoute()
 const product = ref(null)
 const loaded = ref(false)
 const email = ref('')
+const level = ref('')
 const agreed = ref(false)
 const submitting = ref(false)
 const error = ref('')
 
 const emailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value))
-const canSubmit = computed(() => emailValid.value && agreed.value && !submitting.value)
+const levelOptions = computed(() => product.value?.licenseLevels ?? [])
+const levelDescription = computed(
+  () => levelOptions.value.find((l) => l.name === level.value)?.description ?? ''
+)
+// 无可购等级（该产品尚未配置/全部停用）时不可下单——服务端不再有默认等级兜底
+const levelValid = computed(() => levelOptions.value.length > 0 && level.value !== '')
+const canSubmit = computed(() => emailValid.value && levelValid.value && agreed.value && !submitting.value)
 
 const load = async () => {
   loaded.value = false
   product.value = await fetchAppBySlug(route.params.slug)
+  // 默认选中第一个可购等级（仅 UI 预选；等级随订单提交，服务端仍逐一校验）
+  level.value = levelOptions.value[0]?.name ?? ''
   loaded.value = true
 }
 
@@ -31,7 +40,11 @@ const submit = async () => {
   error.value = ''
   try {
     // 契约：POST /api/v1/orders → { orderNo, payUrl }，随后跳转收银台
-    const { payUrl } = await createOrder({ appSlug: product.value.slug, email: email.value })
+    const { payUrl } = await createOrder({
+      appSlug: product.value.slug,
+      email: email.value,
+      level: level.value
+    })
     window.location.href = payUrl
   } catch (e) {
     error.value = e.message ?? '下单失败，请稍后重试'
@@ -61,6 +74,16 @@ const submit = async () => {
       </div>
 
       <form class="form" @submit.prevent="submit">
+        <label class="field">
+          <span class="label">授权等级</span>
+          <select v-model="level" :disabled="submitting" required>
+            <option v-for="l in levelOptions" :key="l.name" :value="l.name">
+              {{ l.label || l.name }}
+            </option>
+          </select>
+          <span class="hint">{{ levelDescription || '该产品暂无可购买的授权等级' }}</span>
+        </label>
+
         <label class="field">
           <span class="label">接收激活码的邮箱</span>
           <input
@@ -157,7 +180,8 @@ const submit = async () => {
   font-weight: 600;
 }
 
-.field input {
+.field input,
+.field select {
   margin-top: 8px;
   height: 48px;
   padding: 0 16px;
@@ -170,7 +194,8 @@ const submit = async () => {
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: var(--accent);
   background: #fff;
 }

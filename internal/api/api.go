@@ -107,7 +107,27 @@ func (s *Server) getApp(c *gin.Context) {
 	}
 	app.AnalyticsToken = "" // 公开接口不暴露埋点 token
 	s.fillLatestDownloadURL(c.Request.Context(), app)
+	s.fillPublicLicenseLevels(c.Request.Context(), app)
 	c.JSON(http.StatusOK, app)
+}
+
+// fillPublicLicenseLevels 填充前台可购的授权等级摘要（仅启用项，不含密钥），
+// 下单页据此渲染等级选择；无启用等级时保持为空（前端禁用下单）。
+func (s *Server) fillPublicLicenseLevels(ctx context.Context, app *store.App) {
+	levels, err := s.Store.ListLicenseLevels(ctx, app.Slug)
+	if err != nil {
+		return // 含 ErrNotFound：产品尚未配置等级，前台展示为不可购买
+	}
+	for _, l := range levels {
+		if !l.Enabled {
+			continue
+		}
+		app.LicenseLevels = append(app.LicenseLevels, store.LicenseLevelPublic{
+			Name:        l.Name,
+			Label:       l.Label,
+			Description: l.Description,
+		})
+	}
 }
 
 // 前台「免费下载」入口固定指向 windows + stable 的最新版本下载地址：
@@ -191,6 +211,7 @@ func (s *Server) receiveAnalytics(c *gin.Context) {
 type createOrderReq struct {
 	AppSlug string `json:"appSlug"`
 	Email   string `json:"email"`
+	Level   string `json:"level"` // 授权等级（如 pro / ultra），下单时用户指定
 }
 
 func (s *Server) createOrder(c *gin.Context) {
@@ -214,6 +235,26 @@ func (s *Server) createOrder(c *gin.Context) {
 		return
 	}
 
+	// 订单等级由下单请求指定：必须存在且启用，服务端不设默认等级。
+	level := strings.TrimSpace(req.Level)
+	if level == "" {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_LEVEL", "请选择授权等级")
+		return
+	}
+	lv, err := s.Store.GetLicenseLevel(c.Request.Context(), app.Slug, level)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusUnprocessableEntity, "LEVEL_NOT_FOUND", "该应用不存在此授权等级")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if !lv.Enabled {
+		s.apiError(c, http.StatusUnprocessableEntity, "LEVEL_DISABLED", "该授权等级已停用")
+		return
+	}
+
 	// 风控：同邮箱 / IP 下单频率限制（共识第 3 节）
 	if n, _ := s.Store.CountRecentOrdersByEmail(c.Request.Context(), req.Email, 10*time.Minute); n >= 5 {
 		s.apiError(c, http.StatusTooManyRequests, "RATE_LIMITED", "下单过于频繁，请稍后再试")
@@ -233,7 +274,7 @@ func (s *Server) createOrder(c *gin.Context) {
 		Price:           app.Price,
 		Status:          "pending",
 		ActivationLimit: app.ActivationLimit,
-		LicenseLevel:    app.DefaultLicenseLevel,
+		LicenseLevel:    level,
 	}
 	if err := s.Store.CreateOrder(c.Request.Context(), order); err != nil {
 		s.serverError(c, err)
@@ -344,10 +385,11 @@ func (s *Server) settle(c *gin.Context, orderNo string) (*store.Order, error) {
 	if maxUses <= 0 {
 		maxUses = 2
 	}
-	level := order.LicenseLevel
-	if level == "" {
-		level = "pro"
+	// 订单等级由下单请求指定并落库；空值只可能是异常数据，拒绝签发而不是兜底默认等级。
+	if order.LicenseLevel == "" {
+		return nil, fmt.Errorf("订单 %s 缺少有效授权等级", orderNo)
 	}
+	level := order.LicenseLevel
 	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code, level, maxUses); err != nil {
 		return nil, fmt.Errorf("写入 CDK 失败: %w", err)
 	}

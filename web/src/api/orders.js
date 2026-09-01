@@ -17,9 +17,9 @@ async function request(method, url, body) {
   return data
 }
 
-/** 契约：POST /api/v1/orders → { orderNo, payUrl } */
-export async function createOrder({ appSlug, email }) {
-  return request('POST', '/api/v1/orders', { appSlug, email })
+/** 契约：POST /api/v1/orders → { orderNo, payUrl }；level 为授权等级（必填，服务端校验） */
+export async function createOrder({ appSlug, email, level }) {
+  return request('POST', '/api/v1/orders', { appSlug, email, level })
 }
 
 /** 契约：GET /api/v1/orders/{orderNo}，404 时返回 null */

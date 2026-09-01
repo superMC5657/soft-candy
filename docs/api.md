@@ -19,8 +19,11 @@
 请求：
 
 ```json
-{ "appSlug": "sujiya", "email": "user@example.com" }
+{ "appSlug": "sujiya", "email": "user@example.com", "level": "pro" }
 ```
+
+`level` 为授权等级名（如 `pro` / `ultra`，可选值见 `GET /apps/{slug}` 返回的
+`licenseLevels`），**必填**：订单等级由下单请求指定，服务端不设默认等级。
 
 成功 `201`：
 
@@ -32,10 +35,13 @@
 |---|---|---|
 | `INVALID_APP` | 422 | slug 不存在或已下架 |
 | `INVALID_EMAIL` | 422 | 邮箱格式非法 |
+| `INVALID_LEVEL` | 422 | 未传 `level` |
+| `LEVEL_NOT_FOUND` | 422 | 该产品不存在此授权等级 |
+| `LEVEL_DISABLED` | 422 | 该授权等级已停用 |
 | `RATE_LIMITED` | 429 | 同邮箱 / IP 下单频率超限（共识第 3 节风控） |
 
-服务端行为：创建 `pending` 订单 → 调虎皮椒下单接口获取 `payUrl` →
-将回跳地址 `return_url` 设为 `https://站点/order/{orderNo}`。
+服务端行为：校验 `level` 存在且启用 → 创建 `pending` 订单（`license_level` 落库）→
+调虎皮椒下单接口获取 `payUrl` → 将回跳地址 `return_url` 设为 `https://站点/order/{orderNo}`。
 前端拿到响应后直接 `location.href = payUrl` 跳转收银台。
 
 ## 2. 查询订单
@@ -107,13 +113,16 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
   "downloadUrl": "https://cdn.example.com/sujiya/1.2.10/setup.exe",
   "onSale": true,
   "activationLimit": 2,
-  "defaultLicenseLevel": "pro",
+  "licenseLevels": [ { "name": "pro", "label": "专业版", "description": "…" } ],
   "features": [ { "title": "…", "text": "…", "imageUrl": "" } ]
 }
 ```
 
 `onSale` 为上下架标记（`GET /apps` 仅返回在售产品）；`activationLimit` 为单个激活码
-最大可用设备数（下单页展示，默认 2）；`defaultLicenseLevel` 为默认授权等级。
+最大可用设备数（下单页展示，默认 2）；`licenseLevels` 为可购授权等级摘要
+（仅启用项，不含密钥，仅 `GET /apps/{slug}` 返回；`GET /apps` 列表接口不填充），
+下单页据此渲染等级选择，订单等级由下单请求 `level` 指定
+（2026-08-27 起产品级 `defaultLicenseLevel` 字段已移除）。
 
 `downloadUrl` 是前台「免费下载」入口地址，**不再手填落库**（2026-08-26 起产品级字段已移除）：
 公开接口运行时由 `app_versions` 最新 `stable` + `windows` 版本派生（同

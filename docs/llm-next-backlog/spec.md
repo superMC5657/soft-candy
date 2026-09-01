@@ -87,6 +87,13 @@
   均已落地，详见 soft-candy `docs/project-status.md` §2.32。
   soft-candy 侧 `latest` API 与接入文档保持就绪（v0.5.2 版本条目已录入，2026-08-30），作为商店侧/备用通道。
 
+- 多等级（ultra…）客户端配合改造（zffmpeg，2026-09-01 登记，未开始）：soft-candy 已移除
+  产品级默认授权等级，订单等级由下单请求 `level` 指定（见 `docs/project-status.md` §2.41）。
+  客户端侧仍需配套：① 激活请求 `level` 传空（服务端按激活码等级签发）或提供等级选择；
+  ② 离线验签 `offline_verify` 改为按令牌内 `level` 查 `licensePublicKeys` 表选公钥（现为
+  单一编译期 `licenseLevel`）；③ 购买页/下单链接携带所选等级。未改造前老客户端拿
+  非 pro 等级激活码会被 `LEVEL_MISMATCH` 拒绝（行为安全，但无法升级购买）。
+
 ## 建议执行顺序
 
 1. A1：补最显眼的“已落库但无 UI”缺口。

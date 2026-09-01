@@ -133,18 +133,17 @@ func (s *Server) adminListApps(c *gin.Context) {
 var slugRe = regexp.MustCompile(`^[a-z0-9-]{2,32}$`)
 
 type adminAppReq struct {
-	Slug                string          `json:"slug"`
-	Name                string          `json:"name"`
-	Category            string          `json:"category"`
-	Tagline             string          `json:"tagline"`
-	Description         string          `json:"description"`
-	Price               float64         `json:"price"`
-	Accent              string          `json:"accent"`
-	CoverImageURL       string          `json:"coverImageUrl"`
-	OnSale              bool            `json:"onSale"`
-	ActivationLimit     int             `json:"activationLimit"`
-	DefaultLicenseLevel string          `json:"defaultLicenseLevel"`
-	Features            []store.Feature `json:"features"`
+	Slug            string          `json:"slug"`
+	Name            string          `json:"name"`
+	Category        string          `json:"category"`
+	Tagline         string          `json:"tagline"`
+	Description     string          `json:"description"`
+	Price           float64         `json:"price"`
+	Accent          string          `json:"accent"`
+	CoverImageURL   string          `json:"coverImageUrl"`
+	OnSale          bool            `json:"onSale"`
+	ActivationLimit int             `json:"activationLimit"`
+	Features        []store.Feature `json:"features"`
 }
 
 // validImageURL 图片地址为空（用自动生成占位/纯文字）、或为站内 /uploads 与 http(s) 外链
@@ -174,9 +173,6 @@ func (a *adminAppReq) validate() (code, message string) {
 	if a.ActivationLimit <= 0 || a.ActivationLimit > 100 {
 		return "INVALID_ACTIVATION_LIMIT", "单个激活码可用次数应为 1-100"
 	}
-	if strings.TrimSpace(a.DefaultLicenseLevel) == "" {
-		a.DefaultLicenseLevel = "pro"
-	}
 	if !validImageURL(a.CoverImageURL) {
 		return "INVALID_IMAGE_URL", "封面图地址不合法"
 	}
@@ -193,8 +189,8 @@ func (a *adminAppReq) toStoreApp() *store.App {
 		Slug: a.Slug, Name: a.Name, Category: a.Category, Tagline: a.Tagline,
 		Description: a.Description, Price: a.Price, Accent: a.Accent,
 		CoverImageURL: a.CoverImageURL, OnSale: a.OnSale,
-		ActivationLimit: a.ActivationLimit, DefaultLicenseLevel: a.DefaultLicenseLevel,
-		Features: a.Features,
+		ActivationLimit: a.ActivationLimit,
+		Features:        a.Features,
 	}
 	if app.Accent == "" {
 		app.Accent = "#0071E3"
@@ -204,9 +200,6 @@ func (a *adminAppReq) toStoreApp() *store.App {
 	}
 	if app.ActivationLimit <= 0 {
 		app.ActivationLimit = 2
-	}
-	if app.DefaultLicenseLevel == "" {
-		app.DefaultLicenseLevel = "pro"
 	}
 	return app
 }
@@ -345,10 +338,12 @@ func (s *Server) adminReissueCDK(c *gin.Context) {
 	if maxUses <= 0 {
 		maxUses = 2
 	}
-	level := order.LicenseLevel
-	if level == "" {
-		level = "pro"
+	// 订单等级由下单请求指定并落库；空值只可能是异常数据，拒绝补发而不是兜底默认等级。
+	if order.LicenseLevel == "" {
+		s.apiError(c, http.StatusUnprocessableEntity, "LEVEL_MISSING", "该订单未绑定授权等级，无法补发")
+		return
 	}
+	level := order.LicenseLevel
 	if err := s.Store.CreateCDK(ctx, order.ID, order.AppID, code, level, maxUses); err != nil {
 		s.serverError(c, err)
 		return
