@@ -211,22 +211,6 @@ async function downloadCsv() {
             </tbody>
           </table>
         </div>
-
-        <div class="table-card">
-          <h2>按架构</h2>
-          <table>
-            <thead>
-              <tr><th>架构</th><th class="num">会话数</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in summary.byArch" :key="row.key">
-                <td>{{ row.key }}</td>
-                <td class="num">{{ fmtCount(row.count) }}</td>
-              </tr>
-              <tr v-if="summary.byArch.length === 0"><td colspan="2" class="empty">暂无数据</td></tr>
-            </tbody>
-          </table>
-        </div>
       </div>
     </template>
   </section>

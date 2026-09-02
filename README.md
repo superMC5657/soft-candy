@@ -133,6 +133,8 @@ soft-candy/
 | `pwsh scripts/deploy/build-release.ps1` | 构建发布单二进制 `dist/soft-candy.exe` |
 | 详见 [scripts/deploy/README.md](scripts/deploy/README.md) | 生产部署模板：systemd / Nginx / 备份 / 安装脚本 |
 
+各脚本详细用法、前置条件与依赖关系见 [scripts/README.md](scripts/README.md)。
+
 ## 文档索引
 
 | 文档 | 内容 |

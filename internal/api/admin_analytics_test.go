@@ -171,13 +171,16 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode raw summary: %v", err)
 	}
-	for _, key := range []string{"appSlug", "days", "totals", "daily", "byLicense", "byVersion", "byOS", "byArch"} {
+	for _, key := range []string{"appSlug", "days", "totals", "daily", "byLicense", "byVersion", "byOS"} {
 		if _, ok := raw[key]; !ok {
 			t.Errorf("响应缺少 camelCase 字段 %q: %s", key, res.Body.String())
 		}
 	}
-	if len(sum.ByArch) != 2 || sum.ByArch[0].Key != "x86_64" || sum.ByArch[0].Count != 2 {
-		t.Errorf("ByArch = %+v, want x86_64=2, arm64=1", sum.ByArch)
+	if _, ok := raw["byArch"]; ok {
+		t.Errorf("响应不应包含已移除的 byArch 字段: %s", res.Body.String())
+	}
+	if len(sum.ByOS) != 1 || sum.ByOS[0].Key != "Windows" || sum.ByOS[0].Count != 3 {
+		t.Errorf("ByOS = %+v, want Windows=3", sum.ByOS)
 	}
 	totals, ok := raw["totals"].(map[string]any)
 	if !ok {
@@ -364,7 +367,6 @@ func TestAdminAnalyticsExport(t *testing.T) {
 		"byLicense,free,1",
 		"byVersion,0.5.0,1",
 		"byOS,Windows,2",
-		"byArch,x86_64,2",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("CSV 缺少 %q:\n%s", want, body)
@@ -407,15 +409,24 @@ func TestAdminAnalyticsExportSanitizesCells(t *testing.T) {
 		t.Fatalf("GetAppBySlug: %v", err)
 	}
 	now := time.Now()
-	ev := store.TrackingEvent{
+	ev1 := store.TrackingEvent{
 		AppID: app.ID, EventType: "session", DeviceID: "dev-x",
-		LicenseStatus: `=HYPERLINK("http://evil.example")`, Version: "+200",
-		OS: "@SUM(1+1)", Arch: "-1",
+		LicenseStatus: `=HYPERLINK("http://evil.example")`, Version: "@SUM(1+1)",
+		OS: "Windows 11 Pro", Arch: "x86_64",
 		EventAt: now, ReceivedAt: now,
 		Payload: []byte(`{}`),
 	}
-	if err := st.RecordTrackingEvent(ctx, &ev); err != nil {
-		t.Fatalf("RecordTrackingEvent: %v", err)
+	ev2 := store.TrackingEvent{
+		AppID: app.ID, EventType: "session", DeviceID: "dev-y",
+		LicenseStatus: "+200", Version: "-1",
+		OS: "macOS 14.5", Arch: "arm64",
+		EventAt: now, ReceivedAt: now,
+		Payload: []byte(`{}`),
+	}
+	for _, ev := range []store.TrackingEvent{ev1, ev2} {
+		if err := st.RecordTrackingEvent(ctx, &ev); err != nil {
+			t.Fatalf("RecordTrackingEvent: %v", err)
+		}
 	}
 
 	res := doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/export?app=sujiya", token, nil)

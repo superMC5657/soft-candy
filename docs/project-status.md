@@ -850,6 +850,34 @@ z-ffmpeg 等其他自有维度需新增对应聚合（`payload->'events'` 等）
   - `BuyPage.vue`：授权等级下拉框接入 URL `?level=` 与 localStorage 联动，刷新后保持选中等级。
 - **文档与验证**：更新 `.scratch/select-dropdown-persistence/spec.md`；`npm run build` 打包成功，`go test ./...` 正常通过。
 
+### 2.49 ✅ 数据看板系统归一化（Windows/Linux/Apple/Android/IOS）与按架构功能整体移除（2026-09-02）
+
+- **背景与需求**：
+  - 数据看板「按系统」维度屏蔽具体型号与构建版本，仅保留 5 大主流操作系统分类（`Windows`、`Linux`、`Apple`、`Android`、`IOS`）；
+  - 彻底移除前后端按架构区分（`byArch`）的整体功能。
+- **改动与实现**：
+  - **系统正则归一化**：
+    - `internal/store/store.go` 提供统一函数 `NormalizeOS`，采用正则对输入字符串进行大小写不敏感匹配：`IOS`（ios/ipados/iphone/ipad）、`Android`（android）、`Apple`（macos/darwin/apple/osx）、`Windows`（windows/win32/win64/win* 等）、`Linux`（linux 及常见发行版 debian/ubuntu/centos/arch 等），空白及未匹配系统统一归入 `Other`（`unknown` 与 `Other` 合并）；
+    - MemoryStore 在 `TrackingSummary` 中使用 `NormalizeOS` 分组统计；PostgresStore 使用 SQL `CASE WHEN ... ~* ...` 进行同口径正则归一化后聚合（PostgreSQL POSIX 正则使用 `\y` 单词边界，修复原 `\b` 被解析为退格符 ASCII 8 导致所有 Windows 客户端被误识别为 `Other` 的问题）；
+  - **按架构功能全量移除**：
+    - 前端 `AdminAnalytics.vue` 移除「按架构」表格卡片；
+    - `TrackingSummary` 模型删除 `ByArch` 字段；
+    - MemoryStore / PostgresStore 删除架构分组逻辑；
+    - `adminAnalyticsExport` CSV 导出移除 `byArch` 分组；
+    - `docs/api.md`、`docs/tracking-design.md` 契约文档同步更新。
+- **验证**：新增 `os_normalize_test.go` 覆盖各种系统命名与异常分支；`postgres_test.go` 增加真实 PG 查询断言（`Windows` 与 `Apple`）；`go test ./...` 与 PG 集成测试全通，`npm run build` 构建成功。
+
+### 2.50 ✅ scripts 脚本索引文档（2026-09-02）
+
+- 排查确认 `scripts/` 下 7 个脚本/目录职责独立、无冗余（共 403 行），决策保持现状不删减：
+  `dev.ps1`（开发启停）、`ci-check.ps1`（本地 CI）、`e2e-admin.ps1`（管理端全流程 e2e）、
+  `smoke-public.ps1`（公开侧冒烟）、`mailtest/`（SMTP 实测）、`totcp/`（TOTP 动态码，e2e 脚本内部依赖）、
+  `deploy/`（生产部署模板）
+- 新增 `scripts/README.md`：每个脚本的用途、用法、前置条件、依赖关系（totcp 密钥与
+  `.env.dev` 的 `ADMIN_TOTP_SECRET` 需一致、e2e/smoke 需后端在跑）与典型流程
+- 根 README「实用脚本」表补一行指向 `scripts/README.md`
+- 需求与决策记录见 `.scratch/scripts-index/spec.md`
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：

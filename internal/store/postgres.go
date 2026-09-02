@@ -947,10 +947,32 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 	if sum.ByVersion, err = group("version"); err != nil {
 		return nil, err
 	}
-	if sum.ByOS, err = group("os"); err != nil {
+	osRows, err := s.pool.Query(ctx, `
+		SELECT
+			CASE
+				WHEN te.os ~* '\y(ios|ipados|iphone|ipad)' THEN 'IOS'
+				WHEN te.os ~* '\yandroid' THEN 'Android'
+				WHEN te.os ~* '\y(macos|darwin|apple|osx|macintosh)\y|\yos[\s\-_]?x\y|\ymac[\s\-_/]?os|\ymac\y' THEN 'Apple'
+				WHEN te.os ~* '\y(windows|win32|win64|win10|win11|win7|win8|win)\y|\ywin[\s\-_]?(32|64|\d+|x86|x64|arm64)' THEN 'Windows'
+				WHEN te.os ~* 'linux|\y(ubuntu|debian|fedora|arch|centos|redhat|rhel|mint|gentoo|suse|opensuse|manjaro|alpine|deepin|kylin|uos|openeuler|rocky|alma|kali|nixos)\y' THEN 'Linux'
+				ELSE 'Other'
+			END AS k,
+			COUNT(*)
+		`+where+`
+		GROUP BY 1 ORDER BY 2 DESC`, args...)
+	if err != nil {
 		return nil, err
 	}
-	if sum.ByArch, err = group("arch"); err != nil {
+	defer osRows.Close()
+	sum.ByOS = []CountBy{}
+	for osRows.Next() {
+		var c CountBy
+		if err := osRows.Scan(&c.Key, &c.Count); err != nil {
+			return nil, err
+		}
+		sum.ByOS = append(sum.ByOS, c)
+	}
+	if err := osRows.Err(); err != nil {
 		return nil, err
 	}
 	return &sum, nil

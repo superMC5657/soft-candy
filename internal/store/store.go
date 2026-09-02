@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"math"
+	"regexp"
+	"strings"
 	"time"
 
 	"soft-candy/internal/analytics"
@@ -191,7 +193,39 @@ type TrackingSummary struct {
 	ByLicense []CountBy      `json:"byLicense"`
 	ByVersion []CountBy      `json:"byVersion"`
 	ByOS      []CountBy      `json:"byOS"`
-	ByArch    []CountBy      `json:"byArch"`
+}
+
+var (
+	reIOS     = regexp.MustCompile(`(?i)\b(ios|ipados|iphone|ipad)`)
+	reAndroid = regexp.MustCompile(`(?i)\bandroid`)
+	reApple   = regexp.MustCompile(`(?i)\b(macos|darwin|apple|osx|macintosh)\b|\bos[\s\-_]?x\b|\bmac[\s\-_/]?os|\bmac\b`)
+	reWindows = regexp.MustCompile(`(?i)\b(windows|win32|win64|win10|win11|win7|win8|win)\b|\bwin[\s\-_]?(32|64|\d+|x86|x64|arm64)`)
+	reLinux   = regexp.MustCompile(`(?i)linux|\b(ubuntu|debian|fedora|arch|centos|redhat|rhel|mint|gentoo|suse|opensuse|manjaro|alpine|deepin|kylin|uos|openeuler|rocky|alma|kali|nixos)\b`)
+)
+
+// NormalizeOS 将客户端上报的具体操作系统描述归一化为各大系统分类：
+// Windows / Linux / Apple / Android / IOS，未匹配或空白统一归入 Other。
+func NormalizeOS(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "Other"
+	}
+	if reIOS.MatchString(s) {
+		return "IOS"
+	}
+	if reAndroid.MatchString(s) {
+		return "Android"
+	}
+	if reApple.MatchString(s) {
+		return "Apple"
+	}
+	if reWindows.MatchString(s) {
+		return "Windows"
+	}
+	if reLinux.MatchString(s) {
+		return "Linux"
+	}
+	return "Other"
 }
 
 // retentionDays 是留存分析的观察点列表：设备首次活跃日（cohort 日）后第 N 天

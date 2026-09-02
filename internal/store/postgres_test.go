@@ -573,7 +573,14 @@ func TestPGTrackingEvents(t *testing.T) {
 		t.Errorf("ByVersion 长度 = %d, want 3", len(sum.ByVersion))
 	}
 	if len(sum.ByOS) != 2 {
-		t.Errorf("ByOS 长度 = %d, want 2", len(sum.ByOS))
+		t.Errorf("ByOS 长度 = %d, want 2: %+v", len(sum.ByOS), sum.ByOS)
+	} else {
+		if sum.ByOS[0].Key != "Windows" || sum.ByOS[0].Count != 3 {
+			t.Errorf("ByOS[0] = %+v, want Windows=3", sum.ByOS[0])
+		}
+		if sum.ByOS[1].Key != "Apple" || sum.ByOS[1].Count != 1 {
+			t.Errorf("ByOS[1] = %+v, want Apple=1", sum.ByOS[1])
+		}
 	}
 
 	// 按应用过滤：sujiya 3 条
@@ -583,6 +590,9 @@ func TestPGTrackingEvents(t *testing.T) {
 	}
 	if only.Totals.Sessions != 3 || only.Totals.ActiveDevices != 2 {
 		t.Errorf("sujiya Sessions/Devices = %d/%d, want 3/2", only.Totals.Sessions, only.Totals.ActiveDevices)
+	}
+	if len(only.ByOS) != 1 || only.ByOS[0].Key != "Windows" || only.ByOS[0].Count != 3 {
+		t.Errorf("sujiya ByOS = %+v, want Windows=3", only.ByOS)
 	}
 
 	// 不存在的应用返回 ErrNotFound

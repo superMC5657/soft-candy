@@ -843,8 +843,7 @@ func (s *MemoryStore) TrackingSummary(_ context.Context, appSlug string, days in
 	}
 	sum.ByLicense = countBy(func(e TrackingEvent) string { return e.LicenseStatus })
 	sum.ByVersion = countBy(func(e TrackingEvent) string { return e.Version })
-	sum.ByOS = countBy(func(e TrackingEvent) string { return e.OS })
-	sum.ByArch = countBy(func(e TrackingEvent) string { return e.Arch })
+	sum.ByOS = countBy(func(e TrackingEvent) string { return NormalizeOS(e.OS) })
 	return &sum, nil
 }
 
