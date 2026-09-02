@@ -164,8 +164,8 @@ func (a *adminAppReq) validate() (code, message string) {
 	if strings.TrimSpace(a.Name) == "" {
 		return "INVALID_APP", "产品名称不能为空"
 	}
-	if a.Price <= 0 {
-		return "INVALID_APP", "价格必须大于 0"
+	if a.Price < 0 {
+		return "INVALID_APP", "价格不能小于 0"
 	}
 	if a.ActivationLimit == 0 {
 		a.ActivationLimit = 2

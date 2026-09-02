@@ -12,10 +12,19 @@ export function useAppSlugParam({ fallbackFirst = true } = {}) {
   const route = useRoute()
   const router = useRouter()
 
-  const slug = ref(typeof route.query.app === 'string' ? route.query.app : '')
+  const initialSlug =
+    typeof route.query.app === 'string' && route.query.app
+      ? route.query.app
+      : (localStorage.getItem('soft_candy_app_slug') || '')
 
-  // 选择变化写回 URL；replace 不产生历史记录，空值移除参数
+  const slug = ref(initialSlug)
+
+  // 选择变化写回 URL 与 localStorage；replace 不产生历史记录，空值移除参数
   watch(slug, (val) => {
+    try {
+      if (val) localStorage.setItem('soft_candy_app_slug', val)
+      else localStorage.removeItem('soft_candy_app_slug')
+    } catch (_) {}
     const query = { ...route.query }
     if (val) query.app = val
     else delete query.app

@@ -38,6 +38,7 @@
 | `INVALID_LEVEL` | 422 | 未传 `level` |
 | `LEVEL_NOT_FOUND` | 422 | 该产品不存在此授权等级 |
 | `LEVEL_DISABLED` | 422 | 该授权等级已停用 |
+| `FREE_APP` | 422 | 该产品为免费软件，无需下单购买 |
 | `RATE_LIMITED` | 429 | 同邮箱 / IP 下单频率超限（共识第 3 节风控） |
 
 服务端行为：校验 `level` 存在且启用 → 创建 `pending` 订单（`license_level` 落库）→
@@ -220,7 +221,7 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/admin/apps` | 全部产品（含下架，带 `onSale`） |
-| `POST` | `/admin/apps` | 新增产品（slug 小写字母数字连字符 2-32 位；重复 `409 DUPLICATE_SLUG`） |
+| `POST` | `/admin/apps` | 新增产品（slug 小写字母数字连字符 2-32 位；价格 ≥ 0，0 为免费软件；重复 `409 DUPLICATE_SLUG`） |
 | `PUT` | `/admin/apps/{slug}` | 整体更新产品并替换功能点（含上下架、激活次数与默认授权等级；slug 不可改） |
 | `DELETE` | `/admin/apps/{slug}` | 物理删除产品（功能点/授权等级/版本级联清理）；已有订单或激活码引用时 `409 APP_HAS_ORDERS`，保留交易审计 |
 | `POST` | `/admin/apps/{slug}/analytics-token` | 生成/重置产品的埋点上报鉴权 token（32 字节随机 hex，旧 token 立即失效），返回 `{ slug, analyticsToken }`；客户端上报须带 `Authorization: Bearer <token>`（见 `docs/api-for-app/soft-candy-integration-guide.md` 第 4 节） |
@@ -259,7 +260,7 @@ mock 渠道下退款为本地状态变更（无真实资金流）。退款会作
 `revokeReason`（`refund`=退款拉黑 / `replace`=补发换码）。被拉黑的激活码无法激活（`422 CDK_UNAVAILABLE`），
 已激活设备的在线续验被拒（`401 CDK_REVOKED`），注销激活同样被拒（`422 CDK_UNAVAILABLE`）；黑名单不可解除。
 
-错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION` / `INVALID_DOWNLOAD_SOURCE`（422）、
+错误码补充：`INVALID_CREDENTIALS`（401 登录失败）、`INVALID_SLUG` / `INVALID_APP` / `INVALID_VERSION` / `INVALID_DOWNLOAD_SOURCE` / `FREE_APP`（422）、
 `NOT_PAID`（422 补发/退款状态不符）、`APP_NOT_FOUND` / `VERSION_NOT_FOUND`（404）、
 `INVALID_IMAGE_URL`（422 封面/配图地址不合法：须为空或 `/uploads/`、`http(s)://` 前缀且 ≤2048 字符）、
 `INVALID_FILE`（422 安装包为空）、`UNSUPPORTED_MEDIA_TYPE`（415 上传非图片）、`PAYLOAD_TOO_LARGE`（413 上传超 5MB / 2GB）、

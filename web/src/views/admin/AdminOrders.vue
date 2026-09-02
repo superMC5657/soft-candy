@@ -1,10 +1,15 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useParamSync } from '../../composables/useParamSync'
 import { listOrders, reissueCdk, refundOrder, deleteOrder } from '../../api/admin'
 
 const STATUS_LABEL = { pending: '待支付', paid: '已支付', expired: '已过期', refunded: '已退款' }
 
-const filter = reactive({ status: '', email: '' })
+const status = useParamSync('status', '', {
+  storageKey: 'soft_candy_orders_status',
+  validator: (v) => ['', 'pending', 'paid', 'expired', 'refunded'].includes(v)
+})
+const filter = reactive({ status, email: '' })
 const rows = ref([])
 const total = ref(0)
 const offset = ref(0)
@@ -89,7 +94,7 @@ onMounted(load)
     </header>
 
     <form class="filters" @submit.prevent="search">
-      <select v-model="filter.status">
+      <select v-model="filter.status" @change="search">
         <option value="">全部状态</option>
         <option value="pending">待支付</option>
         <option value="paid">已支付</option>

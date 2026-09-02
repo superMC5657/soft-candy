@@ -110,7 +110,7 @@ useReveal(loaded)
           <h2>免费开始使用 {{ product.name }}</h2>
           <p class="closing-sub">下载安装，开箱即用。</p>
           <a v-if="product.downloadUrl" class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
-          <p class="license-link">
+          <p v-if="product.price > 0" class="license-link">
             已是用户？<RouterLink :to="`/buy/${product.slug}`">获取完整授权 →</RouterLink>
           </p>
         </div>

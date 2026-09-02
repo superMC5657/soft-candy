@@ -1,10 +1,11 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { fetchAppBySlug } from '../api/products'
 import { createOrder } from '../api/orders'
 
 const route = useRoute()
+const router = useRouter()
 
 const product = ref(null)
 const loaded = ref(false)
@@ -21,13 +22,36 @@ const levelDescription = computed(
 )
 // 无可购等级（该产品尚未配置/全部停用）时不可下单——服务端不再有默认等级兜底
 const levelValid = computed(() => levelOptions.value.length > 0 && level.value !== '')
-const canSubmit = computed(() => emailValid.value && levelValid.value && agreed.value && !submitting.value)
+const canSubmit = computed(
+  () => (product.value?.price ?? 0) > 0 && emailValid.value && levelValid.value && agreed.value && !submitting.value
+)
+
+watch(level, (val) => {
+  if (val) {
+    try {
+      localStorage.setItem(`soft_candy_level_${route.params.slug}`, val)
+    } catch (_) {}
+  }
+  const query = { ...route.query }
+  if (val && levelOptions.value[0]?.name !== val) query.level = val
+  else delete query.level
+  router.replace({ query })
+})
 
 const load = async () => {
   loaded.value = false
   product.value = await fetchAppBySlug(route.params.slug)
-  // 默认选中第一个可购等级（仅 UI 预选；等级随订单提交，服务端仍逐一校验）
-  level.value = levelOptions.value[0]?.name ?? ''
+  const queryLevel = typeof route.query.level === 'string' ? route.query.level : ''
+  let storedLevel = ''
+  try {
+    storedLevel = localStorage.getItem(`soft_candy_level_${route.params.slug}`) || ''
+  } catch (_) {}
+  const candidate = queryLevel || storedLevel
+  if (candidate && levelOptions.value.some((l) => l.name === candidate)) {
+    level.value = candidate
+  } else {
+    level.value = levelOptions.value[0]?.name ?? ''
+  }
   loaded.value = true
 }
 
@@ -68,12 +92,20 @@ const submit = async () => {
         <span class="icon" :style="{ background: product.accent }">{{ product.name[0] }}</span>
         <div class="summary-text">
           <p class="name">{{ product.name }}</p>
-          <p class="term">一次买断 · 最多可激活 {{ product.activationLimit || 2 }} 台设备</p>
+          <p class="term">{{ product.price <= 0 ? '免费软件 · 开箱即用' : `一次买断 · 最多可激活 ${product.activationLimit || 2} 台设备` }}</p>
         </div>
-        <p class="price">¥ {{ product.price }}</p>
+        <p class="price">{{ product.price <= 0 ? '免费' : `¥ ${product.price}` }}</p>
       </div>
 
-      <form class="form" @submit.prevent="submit">
+      <div v-if="product.price <= 0" class="free-block">
+        <p class="free-desc">该产品为完全免费软件，无需购买授权即可直接下载并使用全部功能。</p>
+        <div class="free-actions">
+          <a v-if="product.downloadUrl" class="btn btn-primary" :href="product.downloadUrl">免费下载</a>
+          <RouterLink class="btn btn-secondary" :to="`/p/${product.slug}`">查看产品介绍</RouterLink>
+        </div>
+      </div>
+
+      <form v-else class="form" @submit.prevent="submit">
         <label class="field">
           <span class="label">授权等级</span>
           <select v-model="level" :disabled="submitting" required>
@@ -257,6 +289,28 @@ const submit = async () => {
 .not-found p {
   margin: 16px 0 32px;
   color: var(--text-secondary);
+}
+
+.free-block {
+  margin-top: 32px;
+  text-align: center;
+}
+
+.free-desc {
+  font-size: 15px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.free-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.free-actions .btn {
+  width: 100%;
 }
 
 @media (max-width: 767px) {

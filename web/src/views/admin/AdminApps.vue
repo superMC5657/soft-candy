@@ -216,7 +216,7 @@ onMounted(load)
               <span class="dot" :style="{ background: app.accent }"></span>{{ app.name }}
             </td>
             <td>{{ app.category }}</td>
-            <td>¥{{ app.price }}</td>
+            <td>{{ app.price === 0 ? '免费' : `¥${app.price}` }}</td>
             <td>{{ app.activationLimit }}</td>
             <td>
               <span class="tag" :class="app.onSale ? 'on' : 'off'">{{ app.onSale ? '在售' : '已下架' }}</span>
@@ -284,8 +284,8 @@ onMounted(load)
           <input v-model="form.category" placeholder="如 效率工具" />
         </label>
         <label>
-          <span>价格（元）</span>
-          <input v-model.number="form.price" type="number" min="0.01" step="0.01" required />
+          <span>价格（元，0 为免费）</span>
+          <input v-model.number="form.price" type="number" min="0" step="0.01" required />
         </label>
         <label>
           <span>主题色</span>

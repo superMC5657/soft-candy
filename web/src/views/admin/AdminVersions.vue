@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useAppSlugParam } from '../../composables/useAppSlugParam'
+import { useParamSync } from '../../composables/useParamSync'
 import { listApps, listVersions, publishVersion, deleteVersion, uploadBinary } from '../../api/admin'
 
 const apps = ref([])
@@ -9,11 +10,24 @@ const versions = ref([])
 const notice = ref('')
 const noticeKind = ref('ok')
 
+const platform = useParamSync('platform', 'windows', {
+  storageKey: 'soft_candy_version_platform',
+  validator: (v) => ['windows', 'macos', 'linux'].includes(v)
+})
+const channel = useParamSync('channel', 'stable', {
+  storageKey: 'soft_candy_version_channel',
+  validator: (v) => ['stable', 'beta'].includes(v)
+})
+const sourceType = useParamSync('sourceType', 'oss_cdn', {
+  storageKey: 'soft_candy_version_source_type',
+  validator: (v) => ['oss_cdn', 'github'].includes(v)
+})
+
 const form = reactive({
   version: '',
-  platform: 'windows',
-  channel: 'stable',
-  sourceType: 'oss_cdn',
+  platform,
+  channel,
+  sourceType,
   downloadUrl: '',
   notes: '',
   forceUpdate: false

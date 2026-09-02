@@ -2,6 +2,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppSlugParam } from '../../composables/useAppSlugParam'
+import { useParamSync } from '../../composables/useParamSync'
 import { exportAnalytics, getAnalyticsRetention, getAnalyticsSummary, listApps } from '../../api/admin'
 
 const route = useRoute()
@@ -13,14 +14,12 @@ const retention = ref(null)
 const error = ref('')
 const loading = ref(false)
 
-// 时间范围与 URL ?days= 双向同步；缺省/非法值回落默认 7 天（第一个选项）
+// 时间范围与 URL ?days= 及 localStorage 双向同步；缺省/非法值回落默认 7 天（第一个选项）
 const DAY_OPTIONS = [7, 14, 30]
-const days = ref(DAY_OPTIONS.includes(Number(route.query.days)) ? Number(route.query.days) : 7)
-watch(days, (val) => {
-  const query = { ...route.query }
-  if (DAY_OPTIONS.includes(val) && val !== 7) query.days = String(val)
-  else delete query.days
-  router.replace({ query })
+const days = useParamSync('days', 7, {
+  isNumber: true,
+  storageKey: 'soft_candy_analytics_days',
+  validator: (v) => DAY_OPTIONS.includes(Number(v))
 })
 
 // 留存观察点列（与后端 store.retentionDays 一致）

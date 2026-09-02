@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useAppSlugParam } from '../../composables/useAppSlugParam'
+import { useParamSync } from '../../composables/useParamSync'
 import {
   listApps,
   listLicenseLevels,
@@ -47,7 +48,11 @@ const activationLoading = ref(false)
 const recentActivations = ref([])
 const recentLoading = ref(false)
 const page = ref(1)
-const pageSize = ref(20)
+const pageSize = useParamSync('pageSize', 20, {
+  isNumber: true,
+  storageKey: 'soft_candy_licenses_page_size',
+  validator: (v) => [10, 20, 50, 100].includes(Number(v))
+})
 
 const totalPages = computed(() => Math.max(1, Math.ceil(recentActivations.value.length / pageSize.value)))
 const pagedActivations = computed(() => {

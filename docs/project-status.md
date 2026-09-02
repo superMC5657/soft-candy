@@ -1,6 +1,6 @@
 # 项目进度文档：软糖铺（soft-candy）
 
-> 更新日期：2026-09-01
+> 更新日期：2026-09-02
 > 需求依据：`docs/consensus.md`（2026-08-10 共识，唯一权威来源）
 > 本文档汇总已完成工作与规划中工作，是项目当前状态的单一入口。
 
@@ -822,6 +822,33 @@ z-ffmpeg 等其他自有维度需新增对应聚合（`payload->'events'` 等）
   「按 slug 注册的专用组件」；埋点接入 spec 工作目录重命名为 `.scratch/z-ffmpeg-analytics-session/`
   （2.34 引用同步）。
 - **验证**：`rg` 全仓库（除 .git）按旧代号模式检索零匹配；抽样改写段落语义通顺。
+
+### 2.47 ✅ 支持发布免费软件（新增产品价格允许为 0，2026-09-02）
+
+- **背景与需求**：此前系统强制 `price > 0`（`adminAppReq.validate()` 校验 `a.Price <= 0` 拒绝；前端输入框限定 `min="0.01"`），导致管理端无法录入和上架完全免费的软件工具。
+- **改动与防护**：
+  - **后端校验放开**：`internal/api/admin.go` 将校验规则改为 `a.Price < 0`（`价格不能小于 0`），允许 `price == 0`；
+  - **订单与支付防护**：`internal/api/api.go` 的 `createOrder` 增加拦截，若产品价格 `app.Price <= 0`，直接返回 422 `FREE_APP`（“该产品为免费软件，无需下单购买”），防止 0 元订单打入第三方支付网关；
+  - **管理端体验**：`AdminApps.vue` 表单输入框下限调至 `min="0"`，标注 `(元，0 为免费)`；列表价格列若为 0 明确显示为「免费」；
+  - **前台展示与购买页联动**：
+    - `ProductDetail.vue`：详情页底部「已是用户？获取完整授权 →」文字链增加 `v-if="product.price > 0"`，免费软件不渲染购买入口；
+    - `BuyPage.vue`：若访问免费产品，摘要展示「免费」与「免费软件 · 开箱即用」，隐藏购买表单并展示友好说明卡片与直接下载按钮；
+  - **测试覆盖**：`internal/api/free_app_test.go` 覆盖创建 0 元产品成功、更新为 0 元成功、负价格拦截、免费产品下单拦截 422 `FREE_APP`。
+- **文档**：同步更新 `docs/api.md`（补充 `FREE_APP` 错误码与价格语义）、`.scratch/free-software-support/spec.md`。
+- **验证**：`go test -v ./...` 全通，`npm run build` 前端构建成功。
+
+### 2.48 ✅ 全局下拉框状态持久化（刷新不重置为默认，2026-09-02）
+
+- **背景与需求**：版本发布页「通道」与「下载源」等下拉框刷新后变回默认值，排查全仓共 12 处 `<select>` 下拉框，用户刷新或回退后容易丢失选择。
+- **技术实现**：
+  - 新建通用 Composable `web/src/composables/useParamSync.js`，按 `URL query > localStorage > defaultValue` 优先级初始化，并在变更时使用 `router.replace` 写入 URL query 与 localStorage（默认值移除 query，保持 URL 简洁且不产生浏览器历史压栈）；
+  - `AdminVersions.vue`：通道 (`channel`)、下载源 (`sourceType`)、平台 (`platform`) 均接入 `useParamSync`，刷新页面或提交成功后保留通道与下载源偏好；
+  - `AdminOrders.vue`、`AdminAnalyticsOutbox.vue`、`AdminMailOutbox.vue`：状态筛选下拉框接入 `useParamSync`，刷新不丢失过滤状态，切换时自动查询；
+  - `AdminLicenses.vue`：设备绑定每页条数 `pageSize` 接入 `useParamSync`；
+  - `useAppSlugParam.js`：产品下拉在 `?app=` 基础上补充 `localStorage` 记忆；
+  - `AdminAnalytics.vue`：时间范围 `days` 接入 `useParamSync` 补充 localStorage 兜底；
+  - `BuyPage.vue`：授权等级下拉框接入 URL `?level=` 与 localStorage 联动，刷新后保持选中等级。
+- **文档与验证**：更新 `.scratch/select-dropdown-persistence/spec.md`；`npm run build` 打包成功，`go test ./...` 正常通过。
 
 ## 3. 当前本地运行方式
 

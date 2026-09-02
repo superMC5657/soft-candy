@@ -236,6 +236,11 @@ func (s *Server) createOrder(c *gin.Context) {
 		return
 	}
 
+	if app.Price <= 0 {
+		s.apiError(c, http.StatusUnprocessableEntity, "FREE_APP", "该产品为免费软件，无需下单购买")
+		return
+	}
+
 	// 订单等级由下单请求指定：必须存在且启用，服务端不设默认等级。
 	level := strings.TrimSpace(req.Level)
 	if level == "" {

@@ -1,10 +1,15 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useParamSync } from '../../composables/useParamSync'
 import { listAnalyticsOutbox, retryAnalyticsEvent } from '../../api/admin'
 
 const STATUS_LABEL = { pending: '待重试', sent: '已落库', dropped: '已丢弃' }
 
-const filter = reactive({ status: '' })
+const status = useParamSync('status', '', {
+  storageKey: 'soft_candy_analytics_outbox_status',
+  validator: (v) => ['', 'pending', 'sent', 'dropped'].includes(v)
+})
+const filter = reactive({ status })
 const rows = ref([])
 const total = ref(0)
 const offset = ref(0)
@@ -63,7 +68,7 @@ onMounted(load)
     </header>
 
     <form class="filters" @submit.prevent="search">
-      <select v-model="filter.status">
+      <select v-model="filter.status" @change="search">
         <option value="">全部状态</option>
         <option value="pending">待重试</option>
         <option value="sent">已落库</option>
