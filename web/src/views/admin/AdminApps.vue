@@ -26,7 +26,7 @@ const emptyForm = () => ({
   accent: '#0071E3',
   coverImageUrl: '',
   onSale: true,
-  activationLimit: 2,
+  activationLimit: 3,
   features: []
 })
 

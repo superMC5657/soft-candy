@@ -92,7 +92,7 @@ const submit = async () => {
         <span class="icon" :style="{ background: product.accent }">{{ product.name[0] }}</span>
         <div class="summary-text">
           <p class="name">{{ product.name }}</p>
-          <p class="term">{{ product.price <= 0 ? '免费软件 · 开箱即用' : `一次买断 · 最多可激活 ${product.activationLimit || 2} 台设备` }}</p>
+          <p class="term">{{ product.price <= 0 ? '免费软件 · 开箱即用' : `一次买断 · 最多可激活 ${product.activationLimit || 3} 台设备` }}</p>
         </div>
         <p class="price">{{ product.price <= 0 ? '免费' : `¥ ${product.price}` }}</p>
       </div>

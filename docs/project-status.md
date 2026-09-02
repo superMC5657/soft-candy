@@ -47,7 +47,7 @@
 - API 契约定稿于 `docs/api.md`，前端 mock 先行、后端就绪后零改动切换
 - 订单状态机：`pending → paid / expired / refunded`（惰性过期 30 分钟）
 - 统一结算流程（幂等）：置 paid → 生成 CDK → 邮件送达
-- CDK：4×4 格式，字符集避开易混字符（0/O、1/I/L），可用次数由应用配置（默认 2）
+- CDK：4×4 格式，字符集避开易混字符（0/O、1/I/L），可用次数由应用配置（默认 3）
 - 支付抽象层 `pay.Provider`：`mock`（站内模拟收银台）/ `hupijiao`（MD5 验签，type=3 支付宝）
 - 邮件抽象层 `mail.Sender`：`console` / `smtp`
 - 风控：同邮箱 10 分钟 ≤5 单 + IP 滑动窗口限流
@@ -877,6 +877,36 @@ z-ffmpeg 等其他自有维度需新增对应聚合（`payload->'events'` 等）
   `.env.dev` 的 `ADMIN_TOTP_SECRET` 需一致、e2e/smoke 需后端在跑）与典型流程
 - 根 README「实用脚本」表补一行指向 `scripts/README.md`
 - 需求与决策记录见 `.scratch/scripts-index/spec.md`
+
+### 2.51 ✅ 清理历史遗留的库结构死对象（2026-09-02）
+
+排查确认 dev 库存在两个服务端零读写的演进遗留对象，全部清除：
+
+- **`license_devices` 表**（含 `license_devices_id_seq`）：早期产品级设备绑定设计的
+  手工建库痕迹（字段还叫 `machine_id`），设备绑定实际唯一存储为 `activations`
+  （`UNIQUE (cdk_id, device_id)`）；0 行数据、无视图/外键依赖，`DROP TABLE` 清除；
+- **`apps.license_public_key` / `apps.license_private_key` 列**：早期产品级密钥设计
+  遗留，密钥已收敛到 `app_license_levels` 每等级一对（Ed25519，签发/离线验签见
+  `internal/license`）；git 全历史（`git log -S`）确认两列名从未进入代码与 schema，
+  库内全为空值，`DROP COLUMN` 清除；
+- `sql/schema.sql` 迁移段补 `DROP COLUMN IF EXISTS` 语句（幂等），防止其他历史库
+  （如生产）带着同样死列运行；
+- **验证**：删除后 dev 库 10 张表与 `schema.sql` 定义一一对应；迁移语句在已清理的
+  dev 库重放不报错；`apps` 残留 13 列与代码模型一致；`license_devices` 与产品级
+  密钥列均为服务端零读写，无代码改动，纯数据库/迁移维护。
+
+### 2.52 ✅ 产品创建默认激活设备数 2 → 3（2026-09-02）
+
+- **后端**：`internal/api/admin.go` 创建产品缺省值（`adminAppReq` 校验兜底）与
+  `toStoreApp` 写入兜底 `2 → 3`；显式传值行为不变（1~100 校验不变）；
+- **Schema**：`sql/schema.sql` 的 `apps.activation_limit` 列 DEFAULT `2 → 3`，迁移段补
+  `ALTER COLUMN activation_limit SET DEFAULT 3`（幂等，存量库列默认同步更新）；
+- **前端**：`AdminApps.vue` 新增产品表单默认 `activationLimit: 3`；`BuyPage.vue` /
+  `OrderResult.vue` 的展示 fallback `|| 2 → || 3`（与后端新默认一致）；
+- **文档**：`docs/consensus.md`（共识默认设备数）、`docs/api.md`（字段说明）、
+  `docs/project-status.md`（1.x 概览）同步「默认 3」；
+- **说明**：仅改"创建时默认"，存量产品与已发 CDK 的 `max_devices` 不受影响
+  （快照语义，见 2.51 讨论）；cdks.max_devices 发卡时仍显式跟随产品限额快照。
 
 ## 3. 当前本地运行方式
 

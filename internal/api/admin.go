@@ -168,7 +168,7 @@ func (a *adminAppReq) validate() (code, message string) {
 		return "INVALID_APP", "价格不能小于 0"
 	}
 	if a.ActivationLimit == 0 {
-		a.ActivationLimit = 2
+		a.ActivationLimit = 3
 	}
 	if a.ActivationLimit <= 0 || a.ActivationLimit > 100 {
 		return "INVALID_ACTIVATION_LIMIT", "单个激活码可用次数应为 1-100"
@@ -199,7 +199,7 @@ func (a *adminAppReq) toStoreApp() *store.App {
 		app.Features = []store.Feature{}
 	}
 	if app.ActivationLimit <= 0 {
-		app.ActivationLimit = 2
+		app.ActivationLimit = 3
 	}
 	return app
 }

@@ -120,7 +120,7 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 ```
 
 `onSale` 为上下架标记（`GET /apps` 仅返回在售产品）；`activationLimit` 为单个激活码
-最大可用设备数（下单页展示，默认 2）；`licenseLevels` 为可购授权等级摘要
+最大可用设备数（下单页展示，默认 3）；`licenseLevels` 为可购授权等级摘要
 （仅启用项，不含密钥，仅 `GET /apps/{slug}` 返回；`GET /apps` 列表接口不填充），
 下单页据此渲染等级选择，订单等级由下单请求 `level` 指定
 （2026-08-27 起产品级 `defaultLicenseLevel` 字段已移除）。

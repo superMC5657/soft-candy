@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS apps (
     accent       TEXT NOT NULL DEFAULT '#0071E3',
     cover_image_url TEXT NOT NULL DEFAULT '', -- 封面图，空=前台自动生成示意窗口
     on_sale      BOOLEAN NOT NULL DEFAULT TRUE,
-    activation_limit     INT NOT NULL DEFAULT 2,
+    activation_limit     INT NOT NULL DEFAULT 3,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -20,13 +20,20 @@ CREATE TABLE IF NOT EXISTS apps (
 -- app_versions 最新 stable 版本派生，不再落库于 apps。
 ALTER TABLE apps DROP COLUMN IF EXISTS download_url;
 
-ALTER TABLE apps ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 2;
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 3;
+-- 迁移：产品创建默认激活设备数 2 → 3（2026-09-02），存量库列 DEFAULT 同步更新
+ALTER TABLE apps ALTER COLUMN activation_limit SET DEFAULT 3;
 -- 迁移：产品级默认授权等级已废弃（2026-08-27），订单等级改由下单请求 level 指定并落库于 orders.license_level。
 ALTER TABLE apps DROP COLUMN IF EXISTS default_license_level;
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS cover_image_url TEXT NOT NULL DEFAULT '';
 -- 埋点上报鉴权 token：空 = 不校验（兼容已接入客户端）；管理后台生成后，
 -- 客户端上报须携带 Authorization: Bearer <token>，否则 401（见 docs/tracking-design.md）
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS analytics_token TEXT NOT NULL DEFAULT '';
+-- 迁移：产品级授权密钥已废弃，密钥收敛到 app_license_levels 每等级一对
+-- （Ed25519 签发/离线验签见 internal/license），清理 apps 上的历史遗留列
+ALTER TABLE apps
+    DROP COLUMN IF EXISTS license_public_key,
+    DROP COLUMN IF EXISTS license_private_key;
 
 CREATE TABLE IF NOT EXISTS app_features (
     id       BIGSERIAL PRIMARY KEY,
