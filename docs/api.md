@@ -145,14 +145,15 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
 | `POST /api/v1/apps/{slug}/activate` | 激活：激活码 + 购买邮箱双凭证，返回 Ed25519 签名 JWT | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
 | `POST /api/v1/apps/{slug}/verify` | 在线续验：验签旧令牌并签发新令牌延长离线宽限期；成功续验会刷新该设备的 `last_seen_at`（最近在线时间） | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
 | `POST /api/v1/apps/{slug}/deactivate` | 注销激活：解绑设备并释放可用次数，幂等 | `docs/api-for-app/soft-candy-integration-guide.md`（第 3 节） |
-| `POST /api/v1/apps/{slug}/analytics` | 埋点上报：按 appSlug 分发给 `internal/analytics` 注册组件，canonical event 落库 `tracking_events`；产品配置 token 后须带 `Authorization: Bearer <token>`（401），单产品单 IP 每分钟限 60 次（429） | `docs/api-for-app/soft-candy-integration-guide.md`（第 4 节） |
+| `POST /api/v1/apps/{slug}/analytics` | 埋点上报：统一 Session 组件解析公共字段落库 `tracking_events`（fallback，不依赖 slug，slug 改名免疫，见 tracking-design.md §6.2）；产品配置 token 后须带 `Authorization: Bearer <token>`（401），单产品单 IP 每分钟限 60 次（429） | `docs/api-for-app/soft-candy-integration-guide.md`（第 4 节） |
 
 JWT payload 含 `iss/aud/sub/code/app/level/levelLabel/deviceId/email/features/iat/exp`，
 由对应应用对应等级的 Ed25519 私钥签名；`email` 为购买邮箱（规范化小写），激活与续验的双凭证之一。
 `exp` 有效期由授权等级的 `tokenTtlDays` 配置（默认 30 天），激活与在线续验签发时按所属等级计算。
 
-埋点侧新增应用不需要改路由：实现 `internal/analytics.Component` 并在 `main.go`
-调用 `server.Analytics.Register("app-slug", component)` 即可；未注册的应用会走默认日志组件。
+埋点侧公共会话协议的应用不需要改路由也不需要服务端改动，直接上报即可（统一 Session
+组件解析公共字段落库）；协议差异较大的应用才需要实现 `internal/analytics.Component`
+并在 `main.go` 调用 `server.Analytics.Register("app-slug", component)` 覆盖 fallback。
 
 ## 5. 模拟回调端点（仅 mock 渠道）
 
@@ -242,9 +243,9 @@ release 手动启动同理：先 `Copy-Item .env.example .env.release` 并填写
 | `GET` | `/admin/apps/{slug}/activations?code=` | 查询激活码的设备绑定与已用次数 |
 | `GET` | `/admin/apps/{slug}/recent-activations?limit=100` | 该应用最近激活记录（按激活时间倒序，默认/上限 100 条，`limit` 1..100），供设备绑定页未查询状态展示 |
 | `POST` | `/admin/apps/{slug}/activations/{id}/unbind` | 人工解绑设备，释放一个可用次数 |
-| `GET` | `/admin/analytics/summary?app=&days=` | 埋点看板聚合（设计见 `docs/tracking-design.md`）：`app` 缺省统计全部应用，`days` 1..365 默认 14；返回 `{ appSlug, days, totals, daily, byLicense, byVersion, byOS, byArch, byFeature }`，字段均为 camelCase：`totals` 为 `{ sessions, activeDevices, paidSessions, freeSessions }`，`daily` 为 `[{ date, sessions }]` 且近 N 天含零值，分组为 `[{ key, count }]` 按计数降序；窗口按本地自然日从今天零点往前 `days-1` 天起算，概览/趋势/分组同口径；`byFeature` 为各产品自定义功能使用分布（当前仅 image-viewer 上报 `payload.formats`）；指定 `app` 时键为纯格式名（如 `jpg`）、管理端此时展示该卡片，缺省全部应用时（管理端隐藏该卡片）键仍带产品前缀（如 `image-viewer/jpg`）防跨产品同名键相加；app 不存在 `404 APP_NOT_FOUND`） |
+| `GET` | `/admin/analytics/summary?app=&days=` | 埋点看板聚合（设计见 `docs/tracking-design.md`）：`app` 缺省统计全部应用，`days` 1..365 默认 14；返回 `{ appSlug, days, totals, daily, byLicense, byVersion, byOS, byArch }`，字段均为 camelCase：`totals` 为 `{ sessions, activeDevices, paidSessions, freeSessions }`，`daily` 为 `[{ date, sessions }]` 且近 N 天含零值，分组为 `[{ key, count }]` 按计数降序；窗口按本地自然日从今天零点往前 `days-1` 天起算，概览/趋势/分组同口径；app 不存在 `404 APP_NOT_FOUND`） |
 | `GET` | `/admin/analytics/retention?app=&days=` | 埋点留存分析（设计见 `docs/tracking-design.md` §6.1）：cohort 日 = 设备首次活跃日（最早的 `received_at` 自然日），`app`/`days` 参数与 summary 一致；返回 `{ appSlug, days, cohorts }`，`cohorts` 为窗口内每天一行 `{ date, devices, retention }`（零 cohort 日期补齐）：`devices` 为该日首次活跃设备数，`retention` 为 `[{ day, devices, rate }]`（`day` ∈ 1/3/7/14/30，留存率百分数 1 位小数）；未到期（cohort 日 + day 在未来）的观察点不返回；app 不存在 `404 APP_NOT_FOUND` |
-| `GET` | `/admin/analytics/export?app=&days=` | 导出看板同口径 CSV（totals / daily / byLicense / byVersion / byOS / byArch / byFeature），返回 `text/csv` 附件；未认证 `401`，app 不存在 `404 APP_NOT_FOUND` |
+| `GET` | `/admin/analytics/export?app=&days=` | 导出看板同口径 CSV（totals / daily / byLicense / byVersion / byOS / byArch），返回 `text/csv` 附件；未认证 `401`，app 不存在 `404 APP_NOT_FOUND` |
 | `GET` | `/admin/mail/outbox?status=&limit=&offset=` | 邮件持久化队列分页列表，返回 `{ items, total }`；`status` 支持 `pending` / `sent` / `dropped`，空为全部 |
 | `POST` | `/admin/mail/outbox/{id}/retry` | 手动重试 `dropped`，或尚未进入租约/退避的 `pending` 邮件（重置为待发送并清空失败历史）；不存在、已发送或正在处理/退避中 `404 MAIL_NOT_FOUND` |
 | `GET` | `/admin/analytics/outbox?status=&limit=&offset=` | 埋点失败重试队列分页列表（设计见 `docs/tracking-design.md` §6.1），返回 `{ items, total }`；`items` 含 `id` / `appSlug` / `deviceId` / `version` / `status` / `attempts` / `nextAt` / `lastError` 等（不返回 payload 大字段）；`status` 支持 `pending` / `sent` / `dropped`，空为全部 |

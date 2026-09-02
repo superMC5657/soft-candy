@@ -5,7 +5,7 @@
 
 ## 需求
 
-埋点接收接口已上线（首个接入方看图王 image-viewer 已真实上报），但事件只打印日志、不持久化，
+埋点接收接口已上线（首个接入方看图王 z-viewer 已真实上报），但事件只打印日志、不持久化，
 无法做任何统计。需要补上数据闭环：canonical event 落库 + 管理端看板（简单统计）。
 
 对应 `docs/tracking-design.md` 第 6 节「能力演进路径」：
@@ -33,8 +33,8 @@
     appSlug 为空统计全部，`days` 缺省 14（1..365），Postgres + Memory 双实现语义一致
 - `internal/analytics` 新增 canonical `Event` + `EventSink`，`Request` 增加 `AppID`：
   - `receiveAnalytics` handler 校验产品存在后注入 `AppID`
-  - image-viewer 组件解析后：打印日志 → 产出 canonical Event → 调用注入的 Sink 落库
-  - `main.go` 将 image-viewer 的 Sink 接到 `store.RecordTrackingEvent`
+  - z-viewer 组件解析后：打印日志 → 产出 canonical Event → 调用注入的 Sink 落库
+  - `main.go` 将 z-viewer 的 Sink 接到 `store.RecordTrackingEvent`
 - 管理后台 API：`GET /api/v1/admin/analytics/summary?app=<slug>&days=<1..365>`
   - 未认证 `401`；app 不存在 `404 APP_NOT_FOUND`；非法 days 回退默认 14
 - 管理后台前端：新增「数据看板」页 `/admin/analytics`
@@ -61,7 +61,7 @@
 已定的方向与已知会动的地方：
 
 - **功能维度按产品隔离（已落地，2.29）**：功能使用分布（`byFeature`）仅在选定具体产品时展示
-  该产品自己的功能字段（image-viewer 为图片格式浏览），全部应用视图隐藏不混排；API 全量口径
+  该产品自己的功能字段（z-viewer 为图片格式浏览），全部应用视图隐藏不混排；API 全量口径
   按 `appSlug/格式` 拆桶防同名键相加。
 - **留存分析（已落地，2.30）**：cohort = 设备首次活跃日的每日留存表（第 1/3/7/14/30 天设备数与留存率），
   未到期观察点不返回、前端显示 "—"；详见 `docs/tracking-design.md` §6.1。

@@ -81,13 +81,13 @@
 
 ## C. 跨仓库候选
 
-- ~~image-viewer（`Z:\rust_workplace\image-viewer`）M5 发布：NSIS 安装包、文件关联、检查更新联调。~~
+- ~~z-viewer（`Z:\rust_workplace\z-viewer`）M5 发布：NSIS 安装包、文件关联、检查更新联调。~~
   ✅ **已完成（2026-08-30）**：v0.5.2 已打 tag 推送 GitHub，NSIS 安装包（currentUser、简体中文）、
-  文件关联、`tauri_plugin_updater` 自动更新（走 `image-viewer-release` 仓库自有 GitHub Releases 通道）
+  文件关联、`tauri_plugin_updater` 自动更新（走 `z-viewer-release` 仓库自有 GitHub Releases 通道）
   均已落地，详见 soft-candy `docs/project-status.md` §2.32。
   soft-candy 侧 `latest` API 与接入文档保持就绪（v0.5.2 版本条目已录入，2026-08-30），作为商店侧/备用通道。
 
-- 多等级（ultra…）客户端配合改造（zffmpeg，2026-09-01 登记，未开始）：soft-candy 已移除
+- 多等级（ultra…）客户端配合改造（z-ffmpeg，2026-09-01 登记，未开始）：soft-candy 已移除
   产品级默认授权等级，订单等级由下单请求 `level` 指定（见 `docs/project-status.md` §2.41）。
   客户端侧仍需配套：① 激活请求 `level` 传空（服务端按激活码等级签发）或提供等级选择；
   ② 离线验签 `offline_verify` 改为按令牌内 `level` 查 `licensePublicKeys` 表选公钥（现为
@@ -106,14 +106,14 @@
 
 - 真实虎皮椒商户号、OSS bucket/CDN 域名、备案域名与真实产品截图仍待人工提供后做真实联调
   （QQ SMTP 授权码实测已于 2026-08-25 前完成，从本清单移除）。
-- ~~image-viewer M5 发布在另一个仓库，需要单独授权后执行。~~
+- ~~z-viewer M5 发布在另一个仓库，需要单独授权后执行。~~
   ✅ 已完成（2026-08-30，v0.5.2 已发布，见 C 节与 `docs/project-status.md` §2.32）。
 
 ## 完成记录（2026-08-26）
 
 - A1：新增 `mail_outbox` 管理列表/重试 API、`/admin/mail` 页面；Memory/Postgres 双实现与 API/PG 测试通过。
 - A2：新增 `GET /admin/analytics/export` CSV 导出，看板新增“按架构”“按图片格式”维度并聚合
-  image-viewer `formats` 功能使用分布，前端提供“导出 CSV”按钮。
+  z-viewer `formats` 功能使用分布，前端提供“导出 CSV”按钮。
 - A3：新增 `internal/storage.Uploader`、本地磁盘与阿里云 OSS REST 签名实现，管理端安装包上传表单；真实 OSS 联调待凭据。
 - A4：新增 `scripts/deploy/`：systemd、Nginx、install、backup、build-release。
 - A5：新增 `scripts/ci-check.ps1` 与 `scripts/smoke-public.ps1`。
@@ -135,6 +135,7 @@
 - **byFeature 聚合溢出钳制（P2）**：`formats` 计数来自客户端，`SUM(bigint)` 对接近 int64 上限的值
   会溢出、超长数字字符串 cast 报错。聚合改为「9 位数字正则 + `LEAST(SUM(...), MaxInt64)`」双层钳制，
   恶意负载不再让 `/admin/analytics/*` 返回 500。
+  （注：byFeature 聚合已于 2026-09-01 随功能分布下线整体移除，见 `docs/project-status.md` 2.45）
 - **CSV 公式注入防护（P3）**：导出新增 `csvSafe`，对以 `= + - @ tab CR` 开头的单元格加单引号前缀，
   防止客户端可控字段在 Excel/LibreOffice 中被当公式执行。
 - 验证：新增 `TestLocalUploaderAbsoluteURLWithBaseURL`、`TestCSVSafe`、
@@ -148,7 +149,8 @@
 - `scripts/deploy/build-release.ps1` 的仓库根路径由 `scripts` 上移两级，发布脚本从根目录执行
   `web` 构建与 Go build。
 - `TrackingSummary` 的 `byFeature` 查询增加
-  `jsonb_typeof(te.payload -> 'formats') = 'object'`，不再因合法 `"formats": null` 返回 500。
+  `jsonb_typeof(te.payload -> 'formats') = 'object'`，不再因合法 `"formats": null` 返回 500
+  （该查询已于 2026-09-01 随 byFeature 移除，见 `docs/project-status.md` 2.45）。
 - Memory `featureCounts` 改为按原始 JSON 值解析，只累加 1..9 位十进制数字（含数字字符串），
   累加时钳制到 `MaxInt64`，与 Postgres 语义一致。
 - 新增 Memory 聚合与钳制回归测试，并扩展 PG 集成测试覆盖 null 与数字字符串。

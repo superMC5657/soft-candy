@@ -1,6 +1,6 @@
 # 软糖铺（soft-candy）
 
-自营软件商店：免费下载 + 应用内解锁。销售自研桌面应用（首个接入方为看图王 image-viewer，Tauri 2 实现），商店侧提供产品展示、下单支付、自动发卡（CDK）、异步邮件送达（持久化队列，失败自动重试）、Ed25519 在线激活/续验、应用埋点接收（per-app token 鉴权 + 限流 + 管理端数据看板）与版本分发。
+自营软件商店：免费下载 + 应用内解锁。销售自研桌面应用（首个接入方为看图王，产品标识 z-viewer，Tauri 2 实现），商店侧提供产品展示、下单支付、自动发卡（CDK）、异步邮件送达（持久化队列，失败自动重试）、Ed25519 在线激活/续验、应用埋点接收（per-app token 鉴权 + 限流 + 管理端数据看板）与版本分发。
 
 - 前台：产品落地页（免费下载优先）、下单、订单结果、FAQ
 - 管理后台（`/admin`）：产品上架、发卡、订单/退款、版本发布、媒体上传、授权档位与密钥管理、数据看板（含留存分析）、邮件/埋点队列查看与重试
@@ -142,7 +142,7 @@ soft-candy/
 | [docs/adr/](docs/adr/) | 架构决策记录：授权、邮件 outbox、埋点、单二进制部署 |
 | [docs/project-status.md](docs/project-status.md) | 项目状态单一入口：已完成/规划中工作、本地环境搭建 |
 | [docs/api.md](docs/api.md) | 商店前后端 API 契约 |
-| [docs/api-for-app/soft-candy-integration-guide.md](docs/api-for-app/soft-candy-integration-guide.md) | 上架应用（桌面客户端，框架不限）接入指南（单文件自包含，可直接发给接入方 / AI 编码助手）：授权激活、埋点上报、检查更新；首个接入方看图王 image-viewer 已实测 |
+| [docs/api-for-app/soft-candy-integration-guide.md](docs/api-for-app/soft-candy-integration-guide.md) | 上架应用（桌面客户端，框架不限）接入指南（单文件自包含，可直接发给接入方 / AI 编码助手）：授权激活、埋点上报、检查更新；首个接入方看图王（产品标识 z-viewer）已实测 |
 | [docs/tracking-design.md](docs/tracking-design.md) | 埋点上报与解析设计 |
 | [docs/frontend-design.md](docs/frontend-design.md) | 前端设计：设计令牌、信息架构、各页说明 |
 | [docs/design/](docs/design/) | UI 草图（首页 / 详情 / 下单流程） |

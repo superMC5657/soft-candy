@@ -4,7 +4,7 @@
 > 确认日期：2026-08-10
 > 修订：2026-08-14 激活系统确认采用每应用独立 Ed25519 keypair（方案文档已随实现完成删除，接口以 `docs/api-for-app/soft-candy-integration-guide.md` 授权章节为准）
 > 修订：2026-08-17 前台展示策略改为"免费下载优先"：浏览路径不出现价格与购买元素，售后条款移至下单页明示（见第 2 节）
-> 修订：2026-08-25 首个真实客户端接入方为看图王 image-viewer（Tauri 2 + Rust 实现）——第 1 节"wails 桌面软件（web + Go）"是技术栈建议而非契约要求，接口层（HTTP + Ed25519 JWT）与框架无关，接入记录见 `docs/project-status.md` 2.16 与 `docs/api-for-app/soft-candy-integration-guide.md` 参考实现
+> 修订：2026-08-25 首个真实客户端接入方为看图王 z-viewer（Tauri 2 + Rust 实现）——第 1 节"wails 桌面软件（web + Go）"是技术栈建议而非契约要求，接口层（HTTP + Ed25519 JWT）与框架无关，接入记录见 `docs/project-status.md` 2.16 与 `docs/api-for-app/soft-candy-integration-guide.md` 参考实现
 
 ## 1. 产品定位
 

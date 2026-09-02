@@ -17,11 +17,11 @@
 | 产品展示页（免费下载优先）、购买流程 | ✅ 已完成 | 前台五页 + 真实支付闭环（mock 渠道）；2026-08-17 详情页改为免费下载优先（见 2.11） |
 | 虎皮椒支付 + 自动发 CDK | ✅ 代码完成 | 下单/验签/结算/发卡全链路；虎皮椒实现待真实商户号实测 |
 | 管理后台（上架、发卡、订单、退款、版本发布、设备解绑） | ✅ 已完成 | 含 Ed25519 多级密钥与设备绑定管理；2026-08-25 补充产品/订单删除（见 2.17） |
-| 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；安装包上传支持 local / OSS 签名，真实 OSS 联调待凭据；首个产品 image-viewer 的自动更新走其自有 GitHub Releases 通道，v0.5.2 版本条目已录入、前台下载入口生效（见 2.32） |
+| 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；安装包上传支持 local / OSS 签名，真实 OSS 联调待凭据；首个产品 z-viewer 的自动更新走其自有 GitHub Releases 通道，v0.5.2 版本条目已录入、前台下载入口生效（见 2.32） |
 | 邮件送达 CDK | ✅ 已完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；真实授权码已实测（2026-08-25 前，QQ 邮箱成功送达收件箱，`go run ./scripts/mailtest <收件邮箱>`） |
 | 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
-| 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 image-viewer）已接入实测（见 2.16） |
-| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流 + 留存分析完成 | `POST /api/v1/apps/:slug/analytics` + image-viewer 日志组件；首个接入方（看图王）已真实上报；canonical event 已落库 `tracking_events`，管理端新增数据看板（见 2.18）与按日留存分析（见 2.30）；per-app token 鉴权与频率限制已完成（见 2.19）；第二个接入方 zffmpeg 已走通用 Session 组件落库（见 2.34） |
+| 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 z-viewer）已接入实测（见 2.16） |
+| 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流 + 留存分析 + 全应用统一组件完成 | `POST /api/v1/apps/:slug/analytics`；2026-08-31 起任意 slug 都由统一 Session 组件解析公共字段落库，slug 改名免疫（见 2.42）；首个接入方看图王（产品标识 z-viewer）已真实上报；canonical event 已落库 `tracking_events`，管理端数据看板（见 2.18）与按日留存分析（见 2.30）；per-app token 鉴权与频率限制（见 2.19）；第二个接入方 z-ffmpeg（见 2.34） |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
 
 ## 2. 已完成工作
@@ -108,7 +108,7 @@
 
 - `POST /api/v1/apps/:slug/analytics`：统一接收应用埋点，按 appSlug 分发到 `internal/analytics` 注册表
 - 组件接口 `analytics.Component`：后续新应用只需注册自定义解析组件，无需改路由
-- image-viewer 小组件：按现有会话统计负载解析，当前只打印日志，不落库
+- z-viewer 小组件：按现有会话统计负载解析，当前只打印日志，不落库
 - 首个接入方（看图王）已完成客户端实现并真实上报（见 2.16）
 - 契约与错误码见 `docs/api-for-app/client-analytics.md`
 
@@ -138,7 +138,7 @@
   - `client-license.md`：授权激活 / 续验 / 注销（原 `docs/client-license.md` 迁入）
   - `client-update.md`：检查更新 `GET /apps/{slug}/latest`（新增，含参数表、错误码、
     「提示而非静默更新 / 失败不阻断启动」行为约定）
-  - `client-analytics.md`：埋点上报 `POST /apps/{slug}/analytics`（新增，含 image-viewer
+  - `client-analytics.md`：埋点上报 `POST /apps/{slug}/analytics`（新增，含 z-viewer
     负载示例、1MB 限制、错误码、「失败不影响应用功能」约定）
 - 同步清理：文档索引中已删除的 `授权后端-Go多应用多Key方案.md` 条目用删除线标识；
   全部指向旧路径 `docs/client-license.md` 的引用改为新路径
@@ -248,13 +248,13 @@
 - 全部事实核对自源码（`main.go`、`go.mod`、`internal/config/config.go`、`scripts/`、`docker-compose.yml`、
   `web/package.json`、`internal/store/postgres_test.go`）；本文档索引已同步加入条目
 
-### 2.16 ✅ 首个真实客户端接入：看图王 image-viewer（2026-08-25）
+### 2.16 ✅ 首个真实客户端接入：看图王 z-viewer（2026-08-25）
 
-image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-viewer`）作为第一个真实桌面客户端接入
+z-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\z-viewer`）作为第一个真实桌面客户端接入
 软糖铺，**激活与埋点两端闭环已实测通过**。注意其技术栈是 Tauri 2 而非共识第 1 节建议的 wails——
 接口层（HTTP + Ed25519 JWT）与框架无关，本次接入同时验证了该前提（共识修订记录已同步，见 `docs/consensus.md`）。
 
-- **产品配置**：管理后台创建产品 `image-viewer`（名称「看图王」）与授权等级 `pro`（专业版）；
+- **产品配置**：管理后台创建产品 `z-viewer`（名称「看图王」）与授权等级 `pro`（专业版）；
   等级 Ed25519 公钥与客户端内置公钥一致（数据库存 SPKI DER，客户端 `tauri.conf.json` 存 raw 32 字节 base64，
   同一密钥两种编码，客户端会自动解包）
 - **客户端授权**（`src-tauri/src/license.rs`）：完整实现激活 / 在线续验 / 注销激活 + 10s HTTP 超时；
@@ -265,10 +265,10 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   公钥支持 raw base64 / SPKI DER base64 / PEM 三种形态
 - **埋点**（`src-tauri/src/analytics.rs`）：会话统计，正常退出时上报（`RunEvent::ExitRequested` 阻塞发送 3s
   超时），**只上报聚合统计不上报任何路径**（隐私单测兜底）；负载与服务端 `internal/analytics` 的
-  image-viewer 解析组件、`docs/api-for-app/client-analytics.md` 示例一致（客户端版本 0.5.0）
-- **实测数据**（soft-candy 开发库）：image-viewer 订单 5 笔（1 paid + 4 refunded，退款链路顺带验证）、
+  z-viewer 解析组件、`docs/api-for-app/client-analytics.md` 示例一致（客户端版本 0.5.0）
+- **实测数据**（soft-candy 开发库）：z-viewer 订单 5 笔（1 paid + 4 refunded，退款链路顺带验证）、
   激活记录 1 条、产品与等级已配置
-- ~~**未做**：image-viewer 尚未在管理后台发布版本（`GET /api/v1/apps/image-viewer/latest` 返回 404），
+- ~~**未做**：z-viewer 尚未在管理后台发布版本（`GET /api/v1/apps/z-viewer/latest` 返回 404），
   客户端「检查更新」联调待版本发布后跟进~~ → 已随 **v0.5.2 正式发布**落地（2026-08-30，见 2.32）；
   自动更新最终走客户端自有 GitHub Releases 通道，soft-candy 管理后台版本条目已录入（2026-08-30）
 
@@ -292,7 +292,7 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   通用字段 + `payload JSONB` 保留应用原始负载）；Store 接口新增 `RecordTrackingEvent` /
   `TrackingSummary`，Postgres + Memory 双实现语义一致
 - **接收链路升级**：`internal/analytics` 新增 canonical `Event` + `EventSink`；`receiveAnalytics`
-  handler 校验产品后注入 `AppID`；image-viewer 组件解析后打印日志 → 产出 canonical Event → Sink 落库；
+  handler 校验产品后注入 `AppID`；z-viewer 组件解析后打印日志 → 产出 canonical Event → Sink 落库；
   **落库尽力而为**——解析失败 502，落库失败只记日志不阻塞客户端上报
 - **管理后台看板**：`GET /api/v1/admin/analytics/summary?app=&days=`（app 缺省全量、days 1..365 默认 14）；
   前端新增 `/admin/analytics`「数据看板」页——概览卡片（会话/活跃设备/Pro/Free）+ 每日趋势
@@ -381,7 +381,7 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   memory 模式也复用 `PersistentQueue` 语义便于本地联调
 - **埋点看板导出/增强**：新增 `GET /admin/analytics/export` CSV 导出
   （totals/daily/license/version/os/arch/byFeature），看板新增「按架构」「按图片格式」维度，
-  `byFeature` 从 image-viewer `formats` 负载聚合，前端「导出 CSV」按钮
+  `byFeature` 从 z-viewer `formats` 负载聚合，前端「导出 CSV」按钮
 - **安装包上传**：新增 `internal/storage.Uploader`（`LocalUploader` + 阿里云 OSS REST 签名上传器）、
   `POST /admin/binaries`、版本发布表单「上传安装包」；无 OSS 凭据时写 `UPLOAD_DIR/binaries` 经 `/uploads` 服务，
   真实 OSS 联调待 bucket / AccessKey / CDN 域名
@@ -429,7 +429,7 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 - **发布脚本根路径过浅（P2）**：`scripts/deploy/build-release.ps1` 原来只 `Split-Path` 到
   `scripts`，导致 `web` 与 Go module 都从错误目录执行；改为上移两级到仓库根，脚本已实际跑通。
 - **`formats: null` 导致看板 500（P2）**：`byFeature` 查询仅判断字段存在，未排除 JSON null；
-  合法 image-viewer 负载可能带 `"formats": null`，使 `/admin/analytics/summary` 与
+  合法 z-viewer 负载可能带 `"formats": null`，使 `/admin/analytics/summary` 与
   `/admin/analytics/export` 同时失败。谓词增加
   `jsonb_typeof(te.payload -> 'formats') = 'object'`，并扩展 PG 集成测试覆盖。
 - **Memory featureCounts 聚合语义不一致（P3）**：原实现解码为 `map[string]int`，数字字符串或
@@ -502,16 +502,16 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 
 ### 2.29 ✅ 埋点看板功能分布按产品隔离（2026-08-27）
 
-评审发现「按图片格式」维度（`byFeature`）把 image-viewer 特有的 `formats` 负载当通用维度聚合：
+评审发现「按图片格式」维度（`byFeature`）把 z-viewer 特有的 `formats` 负载当通用维度聚合：
 未指定 `app`（全部应用）时所有产品的 `payload.formats` 混入同一个列表，不同产品同名格式键会被
-静默相加；且各产品自定义功能维度语义本就不同（image-viewer 是图片格式浏览，速记鸭将来可能是
+静默相加；且各产品自定义功能维度语义本就不同（z-viewer 是图片格式浏览，速记鸭将来可能是
 创建消息数），放进同一张看板卡片不可比。修复分两层：
 
 - **API 口径（防混加）**：`TrackingSummary` 的 `byFeature` 在未指定 `app` 时键拼为 `appSlug/格式`
-  （如 `image-viewer/jpg`），指定 `app` 时保持纯格式键（如 `jpg`）；Postgres（`CASE` +
+  （如 `z-viewer/jpg`），指定 `app` 时保持纯格式键（如 `jpg`）；Postgres（`CASE` +
   `GROUP BY 1`）与 Memory（`featureCounts` 增加 `slugByID`）双实现语义一致，全量导出 CSV 亦不再跨产品相加。
 - **展示（隔离产品维度）**：管理端「功能使用分布」卡片仅在选定具体产品时展示该产品自己的
-  功能数据（image-viewer 为图片格式），全部应用时隐藏并提示「各产品功能维度不可比」；
+  功能数据（z-viewer 为图片格式），全部应用时隐藏并提示「各产品功能维度不可比」；
   卡片标题由「按图片格式」改为通用「功能使用分布」，空态提示「该产品暂未上报功能使用数据」。
 - **验证**：新增 Memory / PG / API 三层拆桶回归用例（两个产品各报同名 `png` 键断言拆开
   不相加、不出现裸键、单产品时纯键），并更新 PG 全量聚合断言为带前缀键；
@@ -520,7 +520,7 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 ### 2.30 ✅ 埋点留存分析（cohort = 设备首次活跃日，2026-08-28）
 
 `docs/project-status.md` §4.5 最后一处看板未完成项落地：留存分析维度
-（设计确认：image-viewer 只在退出时上报会话统计、无独立注册事件，故 cohort 采用**设备首次活跃日**
+（设计确认：z-viewer 只在退出时上报会话统计、无独立注册事件，故 cohort 采用**设备首次活跃日**
 而非"首次会话/注册日"，即该设备在 `tracking_events` 中最早的 `received_at` 自然日）。
 
 - **API**：`GET /api/v1/admin/analytics/retention?app=&days=`（`app`/`days` 参数与 summary 一致，
@@ -544,7 +544,7 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
 ### 2.31 ✅ 应用接入文档整理合并为单文件外发指南（2026-08-28）
 
 `docs/api-for-app/` 原为 4 个文件（README 总览 + client-license / client-update / client-analytics），
-通用约定、image-viewer 接入方说明、内部文档引用在多个文件间重复，且内部引用（`docs/api.md`、
+通用约定、z-viewer 接入方说明、内部文档引用在多个文件间重复，且内部引用（`docs/api.md`、
 `docs/tracking-design.md`、`docs/project-status.md`、内部仓库路径）不适合直接发给外部接入方。
 整理合并为**单文件自包含接入指南** `docs/api-for-app/soft-candy-integration-guide.md`
 （不沿用 README.md 命名避免与仓库内目录说明歧义；文件名自明，复制到接入方仓库后可交由
@@ -554,7 +554,7 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   行为约定与契约约束）→ 1 接入总览与上架前对齐事项 → 2 通用约定（唯一一份）→ 3 授权激活
   （基本概念 / activate / verify / deactivate / 离线验签 JWT claims / 推荐流程 / 关键提醒）→
   4 埋点上报（请求 / 鉴权 / 负载示例 / 错误码 / 行为约定）→ 5 检查更新 →
-  6 image-viewer 参考实现（去除内部路径，保留客户端配置字段与授权模块行为要点）→
+  6 z-viewer 参考实现（去除内部路径，保留客户端配置字段与授权模块行为要点）→
   7 接入检查清单（新增，对外发布前逐项确认）。
 - **去冗余**：通用约定（Base URL / 错误结构 / JSON）只写一次；接口契约、错误码、行为约定
   全部保留无删减；内部实现细节中性化（如埋点解析组件仅保留「自定义负载需先与软糖铺约定
@@ -564,10 +564,10 @@ image-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\image-
   `docs/tracking-design.md` 的活引用改为指向合并后文档的对应章节；
   `CONTEXT.md` 引用目录路径不变仍有效；历史条目中的旧文件名引用保留不改史实。
 
-### 2.32 ✅ 首个产品正式发布：看图王 image-viewer v0.5.2（2026-08-30）
+### 2.32 ✅ 首个产品正式发布：看图王 z-viewer v0.5.2（2026-08-30）
 
-image-viewer（仓库 `Z:\rust_workplace\image-viewer`，origin `superMC5657/image-viewer`）**v0.5.2 已打 tag
-并推送到 GitHub**，工作区干净。M5 发布范围全部落地（以下状态均在 image-viewer 仓库核实）：
+z-viewer（仓库 `Z:\rust_workplace\z-viewer`，origin `superMC5657/z-viewer`）**v0.5.2 已打 tag
+并推送到 GitHub**，工作区干净。M5 发布范围全部落地（以下状态均在 z-viewer 仓库核实）：
 
 - **NSIS 安装包**：自定义模板 `src-tauri/nsis/installer.nsi` + `installer-hooks.nsh`，
   `installMode: currentUser`，简体中文
@@ -576,9 +576,9 @@ image-viewer（仓库 `Z:\rust_workplace\image-viewer`，origin `superMC5657/ima
   扩展名清单与 `src/browse/mod.rs COMMON_EXTS` + `src/decode/mod.rs RAW_EXTS` 保持同步；
   未配置 `bundle.fileAssociations`，NSI 模板里的占位符关联宏为空循环不生效
 - **检查更新 / 自动更新**：`tauri_plugin_updater` 已接入（minisign 公钥内置，windows `installMode: passive`）。
-  **更新通道为客户端自有 GitHub Releases**——endpoints 指向 `superMC5657/image-viewer-release` 仓库的
+  **更新通道为客户端自有 GitHub Releases**——endpoints 指向 `superMC5657/z-viewer-release` 仓库的
   `releases/latest/download/latest.json`（gh-proxy.com 镜像优先，GitHub 直连兜底），**不经过**
-  soft-candy 的 `GET /api/v1/apps/image-viewer/latest`；soft-candy 版本 API 保留为商店侧/备用通道
+  soft-candy 的 `GET /api/v1/apps/z-viewer/latest`；soft-candy 版本 API 保留为商店侧/备用通道
 - **埋点**：自 v0.5.1 起上报携带 Bearer token（per-app token 鉴权，见 2.19）
 
 **soft-candy 侧状态**：v0.5.2 版本条目**已由人工在管理后台录入** `app_versions`（2026-08-30 确认），
@@ -596,21 +596,21 @@ image-viewer（仓库 `Z:\rust_workplace\image-viewer`，origin `superMC5657/ima
 同日微调：token 展示弹窗「复制」按钮原来继承全局 `.btn` 尺寸（44px 高），与「完成」按钮（38px 高）不一致——
 将弹窗按钮的尺寸覆盖规则同时应用到 `.token-row .btn`，两个按钮现在同尺寸且随 `.token-row` 纵向居中对齐。
 
-### 2.34 ✅ zffmpeg 埋点接入通用 Session 组件，看板可见（2026-08-31）
+### 2.34 ✅ z-ffmpeg 埋点接入通用 Session 组件，看板可见（2026-08-31）
 
-zffmpeg 客户端已按接入指南真实上报，服务端日志能看到 payload，但数据看板查不到 zffmpeg 会话。
-根因：`main.go` 只给 image-viewer 注册了组件，zffmpeg 走默认 Logger（只打印不落库 `tracking_events`）。
+z-ffmpeg 客户端已按接入指南真实上报，服务端日志能看到 payload，但数据看板查不到 z-ffmpeg 会话。
+根因：`main.go` 只给 z-viewer 注册了组件，z-ffmpeg 走默认 Logger（只打印不落库 `tracking_events`）。
 
-- 新增通用会话组件 `internal/analytics/session.go`（`analytics.Session`）：解析与 image-viewer
+- 新增通用会话组件 `internal/analytics/session.go`（`analytics.Session`）：解析与 z-viewer
   一致的公共字段（deviceId / licenseStatus / version / os / arch / sessionStart / sessionEnd），
-  打印 `[analytics][session]` 日志并产出 canonical Event，走与 image-viewer 共享的 Sink 链路
-  （落库失败 → `analytics_outbox` 排队重试）；`main.go` 提取共享 sink 闭包并注册 `zffmpeg`。
-- **自有字段只落库不聚合**：zffmpeg 的 `events` / `presets` / `ffmpegDownloaded` 等完整原始 payload
+  打印 `[analytics][session]` 日志并产出 canonical Event，走与 z-viewer 共享的 Sink 链路
+  （落库失败 → `analytics_outbox` 排队重试）；`main.go` 提取共享 sink 闭包并注册 `z-ffmpeg`。
+- **自有字段只落库不聚合**：z-ffmpeg 的 `events` / `presets` / `ffmpegDownloaded` 等完整原始 payload
   原样存 `tracking_events.payload`（JSONB），后续按需分析；本次不改看板聚合 SQL，数据库 schema 零改动。
 - 协议相同的新应用今后接入只需 `main.go` 注册一行 `Register("<slug>", analytics.NewSession())`。
 - 单测 `session_test.go` 四组（日志字段 / canonical Event / 未知字段容忍 / 非法 JSON），
   `go test ./...` 全绿；客户端与看板前端零改动。设计说明见 `docs/tracking-design.md` §4.1、
-  `.scratch/zffmpeg-analytics-session/spec.md`。
+  `.scratch/z-ffmpeg-analytics-session/spec.md`。
 
 ### 2.35 ✅ 全项目时间口径统一北京时间（2026-08-31）
 
@@ -676,14 +676,14 @@ zffmpeg 客户端已按接入指南真实上报，服务端日志能看到 paylo
 
 ### 2.38 ✅ 修复 activations.last_seen_at：插入即 NULL + verify 不刷新（2026-08-31）
 
-**现象**：zffmpeg 在管理端「设备绑定」页的最近在线时间（lastSeenAt）始终为空，image-viewer 却正常显示。
+**现象**：z-ffmpeg 在管理端「设备绑定」页的最近在线时间（lastSeenAt）始终为空，z-viewer 却正常显示。
 
 **根因（两个叠加，与渠道无关）**：
 
 - `last_seen_at TIMESTAMPTZ` 可空且无默认值，Postgres `BindDevice` 首次绑定的 INSERT 只写
   `(cdk_id, device_id)` → **新激活行落库即 NULL**；memory store 却在插入时写入 now，两套实现
   不一致，单测掩盖了问题。只有同设备**再次 activate** 走已绑定分支的 UPDATE 才会填上——
-  image-viewer 有重复激活行为所以有值，zffmpeg 只激活一次后全走 verify，于是永远 NULL。
+  z-viewer 有重复激活行为所以有值，z-ffmpeg 只激活一次后全走 verify，于是永远 NULL。
 - verify（在线续验）对 activations 只读不写，成功续验也不刷新 last_seen_at。
 
 **修复**：
@@ -700,7 +700,7 @@ zffmpeg 客户端已按接入指南真实上报，服务端日志能看到 paylo
 ### 2.39 ✅ 管理后台产品下拉选择刷新后不再跳回第一个（2026-08-31）
 
 激活授权 / 版本发布 / 数据看板三页的产品下拉框选中状态原先只存内存，刷新即回落到第一个
-产品（zffmpeg 因此每次都要重选）。修复：新增 `web/src/composables/useAppSlugParam.js`，
+产品（z-ffmpeg 因此每次都要重选）。修复：新增 `web/src/composables/useAppSlugParam.js`，
 把选择与 URL `?app=` 参数双向同步（replace 不产生历史记录），刷新 / 分享链接 / 回退均保持
 选中；URL 参数指向的产品不存在时回落默认值。数据看板为「空 = 全部应用」语义，传
 `fallbackFirst: false` 不强制回落。URL 带参数使 slug 初始即选中时 watch 不触发，
@@ -740,11 +740,88 @@ AdminLicenses 在 onMounted 手动补一次列表加载。
   e2e-admin.ps1 调整为登录 → 生成等级 → 下单（带 level）顺序。
 - **接入文档**：`docs/api-for-app/soft-candy-integration-guide.md` 同步更新（头部变更提示、
   上架对齐清单、3.2 `level` 字段多等级建议、3.4 离线验签按等级选公钥、第 7 节检查清单），
-  并同步至 zffmpeg 仓库副本 `docs/soft-candy-integration-guide.md`。
+  并同步至 z-ffmpeg 仓库副本 `docs/soft-candy-integration-guide.md`。
 
-后续（未做，已登记 `docs/llm-next-backlog/spec.md` C 节候选）：客户端（zffmpeg 等）侧
+后续（未做，已登记 `docs/llm-next-backlog/spec.md` C 节候选）：客户端（z-ffmpeg 等）侧
 配合改造——激活请求传空 level 由服务端按激活码等级签发、离线验签按令牌内 level 查
 `licensePublicKeys` 表选公钥。
+
+### 2.42 ✅ 埋点全应用统一 Session 组件（slug 改名免疫）+ 看板全量视图精简（2026-09-01）
+
+背景：产品 slug 是主键（管理接口不可改），运营中产品标识仍可能变更（如直接改库），
+届时服务端按 slug 注册的组件会全部失配，上报退化为默认 Logger 只打印不落库，
+数据静默丢失。改造后服务端对埋点 slug 完全无依赖：
+
+- **后端**：删除按 slug 注册的专用组件；`analytics.Session`
+  成为唯一内置组件，`main.go` 将其（带 Sink）注入 Registry 作为 fallback——任意 slug 上报
+  都解析公共字段（deviceId / licenseStatus / version / os / arch / sessionStart / sessionEnd）
+  并落库 `tracking_events`，落库失败仍走 `analytics_outbox` 排队重试。`api.Server` 默认
+  Registry 的 fallback 同步改为 Session（无 Sink）；`Logger` 仅保留为 `NewRegistry(nil)`
+  的最终兜底。自有字段不经组件解析、完整存 `payload JSONB`，byFeature（`payload->'formats'`）
+  聚合与看板功能分布不受影响。
+- **行为变化**：公共字段类型不匹配（如 `deviceId` 传数字）从"Logger 静默吞掉"变为
+  `502 ANALYTICS_PROCESSING_FAILED`，协议错误显式暴露。
+- **前端**：数据看板全量视图移除右下角「功能使用分布」占位卡片；功能分布仍在选中具体
+  产品后展示（即应用维度的看板视图，本次按要求未再拆独立页面）。
+- **验证**：`go test ./...` 全绿（analytics / api 测试已同步：fixture 改 fallback=Session、
+  slug 取 z-viewer / z-ffmpeg）；`web` vite 构建通过、改动组件 script 经 node --check 校验。
+- **文档**：`docs/tracking-design.md` §2/§3/§4/§4.1/§5/§6/新增 §6.2、
+  `docs/adr/0003-tracking-canonical-events.md` Amendment、
+  `docs/api-for-app/soft-candy-integration-guide.md`（接入方 slug 说明）同步更新。
+- **未做**：独立的「应用看板」页面（按应用拆分功能分布入口）暂不排期（用户确认不动），
+  如后续需要可基于现有 `?app=` 单应用视图拆分。
+
+### 2.43 ✅ 数据看板移除功能使用分布卡片（2026-09-01）
+
+承接 2.42 的后续决策：未来会针对不同应用开发专属看板，功能使用分布（`byFeature`，各产品
+自定义维度）不再放在通用数据看板里展示：
+
+- **前端**：`AdminAnalytics.vue` 彻底移除「功能使用分布」卡片（含选中具体产品时的数据卡片
+  与全量视图占位提示，2.42 曾保留前者）。数据看板页现展示：概览卡片、每日会话趋势、
+  留存分析、按授权状态/版本/系统/架构四张分组表、CSV 导出。
+- **API 不变**：`/admin/analytics/summary` 与 `/export` 仍返回 `byFeature`（口径不变：
+  指定 `app` 时纯格式名、全量时 `appSlug/格式` 拆桶防混加，含 int64 钳制防御），
+  供未来应用专属看板直接复用；后端零改动。
+- **验证**：vite 构建通过，改动组件 script 经 node --check 校验；后端无改动。
+- **文档**：`docs/tracking-design.md` §6.1 与演进待办、`docs/api.md` summary 接口描述同步。
+
+### 2.44 📋 应用专属看板（未来计划，未开始）
+
+按应用开发专属看板：展示该应用的自定义功能分布等自有维度（如 z-viewer 的图片格式浏览、
+z-ffmpeg 的页面访问 `events`）。数据基础已就绪——自有字段完整存于 `tracking_events.payload`
+JSONB；`byFeature` 聚合已随 2.45 整体移除，届时需在 store 层重新实现（Postgres 实现可参考
+git 历史中的 `jsonb_each_text(payload->'formats')` 口径：键按应用拆桶防混加、9 位数字钳制），
+z-ffmpeg 等其他自有维度需新增对应聚合（`payload->'events'` 等）。
+
+### 2.45 ✅ byFeature 功能使用分布后端整体移除（2026-09-01）
+
+承接 2.43（前端卡片移除）：后端聚合代码一并删除，功能分布前后端均不再存在——
+
+- **store**：`TrackingSummary.ByFeature` 字段删除（API 响应不再含 `byFeature`）；
+  Postgres 的 `jsonb_each_text(payload->'formats')` 聚合 SQL 段、Memory 的
+  `featureCounts` / `featureFormatValue` / `addFeatureCount` / `maxInt64` 均删除；
+  CSV 导出（`/admin/analytics/export`）去掉 byFeature section。
+- **测试**：memory 5 个 byFeature 用例、PG 2 个用例（钳制/拆桶）、api 契约字段与断言、
+  CSV 断言全部清理；`TestAdminAnalyticsExportSanitizesCells` 保留 licenseStatus/version/
+  os/arch 的公式注入转义覆盖（formats 键不再导出）。
+- **数据不丢**：`tracking_events.payload` JSONB 中的 `formats` 等自有字段原样保留，
+  未来应用专属看板（2.44）重新实现聚合即可。
+- **验证**：`rg` 确认前后端无残留引用；`go test -count=1 ./...` 全绿。
+
+### 2.46 ✅ 文档代号统一：全库抹除旧产品标识痕迹（2026-09-01）
+
+产品标识定稿为 `z-viewer` / `z-ffmpeg` 后，部分文档残留旧代号或「新代号（原旧代号）」式备注，
+冗余且易误读。本次清理后，全库文档一律只使用新代号：
+
+- **范围**：README.md、CONTEXT.md、`docs/`（tracking-design、project-status、consensus、
+  api-for-app/soft-candy-integration-guide、llm-next-backlog/spec、adr/0003）与 `.scratch/`
+  相关 spec；客户端仓库引用统一为 `z-viewer` / `z-viewer-release` / `z-ffmpeg`
+  （与 GitHub 仓库现名一致）。
+- **改写**：「原 xxx」类备注全部删除；涉及改名历史叙事的段落（2.42 背景、ADR-0003 动因）
+  改为通用表述「产品标识变更（如直接改库）」；已删除的专用组件在文档中的旧称统一改称
+  「按 slug 注册的专用组件」；埋点接入 spec 工作目录重命名为 `.scratch/z-ffmpeg-analytics-session/`
+  （2.34 引用同步）。
+- **验证**：`rg` 全仓库（除 .git）按旧代号模式检索零匹配；抽样改写段落语义通顺。
 
 ## 3. 当前本地运行方式
 
@@ -805,9 +882,9 @@ go build -o .dev/backend.exe .
 
 ### 4.1 ✅ 客户端接入激活系统（首个 demo 已完成）
 
-看图王 image-viewer 已作为**首个客户端**完成激活 / 续验 / 注销接入与实测（见 2.16）：
+看图王 z-viewer 已作为**首个客户端**完成激活 / 续验 / 注销接入与实测（见 2.16）：
 应用公钥已配置进客户端、激活请求带 `code + deviceId + level + email`、本地 JWT 离线验签 +
-启动在线续验、旧令牌（无 email claim）重新激活路径均已落地。此前的接入清单对 image-viewer 全部完成；
+启动在线续验、旧令牌（无 email claim）重新激活路径均已落地。此前的接入清单对 z-viewer 全部完成；
 **v0.5.2 已于 2026-08-30 正式发布**（见 2.32）。
 其余产品（速记鸭、剪贴侠）客户端尚未开发，接入随真实产品一并推进（见 4.3）。
 
@@ -822,8 +899,8 @@ go build -o .dev/backend.exe .
 
 ### 4.3 真实产品
 
-- **看图王 image-viewer**：✅ **已发布 v0.5.2**（2026-08-30：NSIS 安装包、文件关联、自动更新
-  （走自有 GitHub Releases 通道）均已落地，见 2.32；仓库 `Z:\rust_workplace\image-viewer`）；
+- **看图王 z-viewer**：✅ **已发布 v0.5.2**（2026-08-30：NSIS 安装包、文件关联、自动更新
+  （走自有 GitHub Releases 通道）均已落地，见 2.32；仓库 `Z:\rust_workplace\z-viewer`）；
   soft-candy 激活 + 埋点接入早已完成（见 2.16）。后续版本迭代按发布流程滚动更新
 - 速记鸭、剪贴侠：目前仅有种子数据描述，wails 桌面应用本体尚未开发
 - 需产出安装包、真实截图、版本号，并接入激活系统
@@ -843,11 +920,13 @@ go build -o .dev/backend.exe .
   首个客户端（看图王）会话统计真实上报（见 2.16）、canonical event 落库 `tracking_events` +
   管理端数据看板（见 2.18）、per-app token 埋点鉴权与频率限制（见 2.19）、
   落库失败重试队列 analytics_outbox（见 2.27）、按日留存分析（见 2.30）、
-  第二个接入方 zffmpeg 走通用 Session 组件落库（见 2.34）
+  第二个接入方 z-ffmpeg 走通用 Session 组件落库（见 2.34）、
+  全应用统一 Session 组件（slug 改名免疫，见 2.42）
 - 未完成：~~更丰富看板维度（留存分析）~~（已随 2.30 完成：cohort = 设备首次活跃日的每日留存表）；
   ~~Web/Wails SDK、外部平台导出~~（已明确不做，
   见 4.7：客户端直接按接入指南埋点章节上报，埋点仅服务本店看板）；
-  zffmpeg 自有字段（events 页面访问 / presets 等）进看板 byFeature 暂不做，数据已在 payload JSONB 中按需可查
+  z-ffmpeg 自有字段（events 页面访问 / presets 等）进看板 byFeature 暂不做，数据已在 payload JSONB 中按需可查；
+  功能使用分布已前后端整体移除（见 2.43 / 2.45），应用专属看板列入未来计划（见 2.44，未开始）
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~
 
@@ -864,14 +943,14 @@ go build -o .dev/backend.exe .
 | 7 天无理由退货 | 虚拟商品，人工特殊退款已覆盖 |
 | 商店桌面客户端（wails 打包前台） | 架构预留，不进 MVP |
 | 代码签名 | 证书采购后，消除 SmartScreen 警告 |
-| Web/Wails 埋点 SDK | 客户端按 `docs/api-for-app/soft-candy-integration-guide.md` 埋点章节协议直接 HTTP 上报（image-viewer 已按此接入），不再封装 SDK |
+| Web/Wails 埋点 SDK | 客户端按 `docs/api-for-app/soft-candy-integration-guide.md` 埋点章节协议直接 HTTP 上报（z-viewer 已按此接入），不再封装 SDK |
 | 外部平台 / Webhook 埋点投递（外部 Sink） | 埋点仅服务本店管理看板（`tracking_events` + 看板 + 失败重试队列），无第三方分析诉求 |
 
 ### 4.8 大模型下一步候选清单（2026-08-26 A 类已落地）
 
 仓库内可直接闭环的 A 类候选已全部落地（见 2.22），明细与验收口径见
 `docs/llm-next-backlog/spec.md`。剩余任务为真实支付/OSS/域名联调，均需人工提供凭据
-（image-viewer M5 发布已于 2026-08-30 完成，见 2.32；QQ SMTP 真实授权码实测已于 2026-08-25 前完成，见 4.2）。
+（z-viewer M5 发布已于 2026-08-30 完成，见 2.32；QQ SMTP 真实授权码实测已于 2026-08-25 前完成，见 4.2）。
 
 ## 5. 仓库结构
 
