@@ -255,7 +255,7 @@ onMounted(load)
         <h3>埋点上报 Token · {{ tokenApp }}</h3>
         <p class="dialog-hint">
           生成后该产品的客户端上报必须携带 <code>Authorization: Bearer &lt;token&gt;</code>，否则返回 401；
-          旧 token 立即失效。请复制到客户端配置文件（如 image-viewer 的 <code>tauri.conf.json</code>）。
+          旧 token 立即失效。请复制到客户端配置文件（如 Tauri 应用的 <code>tauri.conf.json</code>）。
         </p>
         <div class="token-row">
           <code class="token-value">{{ tokenValue }}</code>

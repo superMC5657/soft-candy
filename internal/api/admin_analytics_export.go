@@ -15,7 +15,7 @@ import (
 )
 
 // adminAnalyticsExport 按看板同一口径导出埋点聚合数据（CSV），便于外部工具做进一步分析。
-// 输出为扁平的 section/key/value 行：totals、daily、byLicense、byVersion、byOS、byArch、byFeature。
+// 输出为扁平的 section/key/value 行：totals、daily、byLicense、byVersion、byOS、byArch。
 func (s *Server) adminAnalyticsExport(c *gin.Context) {
 	app := c.Query("app")
 	days := 14
@@ -53,7 +53,6 @@ func (s *Server) adminAnalyticsExport(c *gin.Context) {
 		{"byVersion", summary.ByVersion},
 		{"byOS", summary.ByOS},
 		{"byArch", summary.ByArch},
-		{"byFeature", summary.ByFeature},
 	} {
 		for _, row := range rows.items {
 			writeRow(rows.section, row.Key, row.Count)

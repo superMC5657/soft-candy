@@ -19,7 +19,7 @@ import (
 	"soft-candy/internal/store"
 )
 
-// newAnalyticsFixture 搭建后台鉴权路由 + 注册带 sink 的 image-viewer 埋点组件。
+// newAnalyticsFixture 搭建后台鉴权路由 + 注入带 sink 的统一会话组件（fallback 即组件）。
 func newAnalyticsFixture(t *testing.T) (*store.MemoryStore, *gin.Engine, string, *[]analytics.Event) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -28,8 +28,8 @@ func newAnalyticsFixture(t *testing.T) (*store.MemoryStore, *gin.Engine, string,
 	token := enableAdminAuth(t, srv)
 
 	captured := []analytics.Event{}
-	iv := analytics.NewImageViewer()
-	iv.Sink = func(ctx context.Context, e analytics.Event) error {
+	session := analytics.NewSession()
+	session.Sink = func(ctx context.Context, e analytics.Event) error {
 		captured = append(captured, e)
 		// 与 main.go 一致：canonical Event → store 落库
 		return st.RecordTrackingEvent(ctx, &store.TrackingEvent{
@@ -45,7 +45,7 @@ func newAnalyticsFixture(t *testing.T) (*store.MemoryStore, *gin.Engine, string,
 			Payload:       e.Payload,
 		})
 	}
-	srv.Analytics.Register("image-viewer", iv)
+	srv.Analytics = analytics.NewRegistry(session)
 
 	router := gin.New()
 	srv.Register(router)
@@ -57,13 +57,13 @@ func newAnalyticsFixture(t *testing.T) (*store.MemoryStore, *gin.Engine, string,
 func TestAnalyticsPostRecordsEvent(t *testing.T) {
 	st, router, _, captured := newAnalyticsFixture(t)
 
-	// image-viewer 需先创建为产品（seed 只有 sujiya / jianqiexia）
+	// z-viewer 需先创建为产品（seed 只有 sujiya / jianqiexia）
 	if err := st.CreateApp(context.Background(), &store.App{
-		Slug: "image-viewer", Name: "看图王", Category: "工具", Price: 30,
+		Slug: "z-viewer", Name: "看图王", Category: "工具", Price: 30,
 	}); err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
-	app, err := st.GetAppBySlug(context.Background(), "image-viewer")
+	app, err := st.GetAppBySlug(context.Background(), "z-viewer")
 	if err != nil {
 		t.Fatalf("GetAppBySlug: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestAnalyticsPostRecordsEvent(t *testing.T) {
 		"imagesViewed": 3, "uniqueImages": 2, "foldersViewed": 1, "cacheLevel": 0,
 		"formats": {"jpg": 3}
 	}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/apps/image-viewer/analytics", bytes.NewBufferString(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/apps/z-viewer/analytics", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()
 	router.ServeHTTP(res, req)
@@ -103,7 +103,7 @@ func TestAnalyticsPostRecordsEvent(t *testing.T) {
 	}
 
 	// store 聚合应能统计到这条会话
-	sum, err := st.TrackingSummary(context.Background(), "image-viewer", 7)
+	sum, err := st.TrackingSummary(context.Background(), "z-viewer", 7)
 	if err != nil {
 		t.Fatalf("TrackingSummary: %v", err)
 	}
@@ -171,17 +171,13 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode raw summary: %v", err)
 	}
-	for _, key := range []string{"appSlug", "days", "totals", "daily", "byLicense", "byVersion", "byOS", "byArch", "byFeature"} {
+	for _, key := range []string{"appSlug", "days", "totals", "daily", "byLicense", "byVersion", "byOS", "byArch"} {
 		if _, ok := raw[key]; !ok {
 			t.Errorf("响应缺少 camelCase 字段 %q: %s", key, res.Body.String())
 		}
 	}
 	if len(sum.ByArch) != 2 || sum.ByArch[0].Key != "x86_64" || sum.ByArch[0].Count != 2 {
 		t.Errorf("ByArch = %+v, want x86_64=2, arm64=1", sum.ByArch)
-	}
-	if len(sum.ByFeature) != 2 || sum.ByFeature[0].Key != "jpg" || sum.ByFeature[0].Count != 2 ||
-		sum.ByFeature[1].Key != "png" || sum.ByFeature[1].Count != 1 {
-		t.Errorf("ByFeature = %+v, want jpg=2, png=1", sum.ByFeature)
 	}
 	totals, ok := raw["totals"].(map[string]any)
 	if !ok {
@@ -193,18 +189,10 @@ func TestAdminAnalyticsSummary(t *testing.T) {
 		}
 	}
 
-	// 全部应用（不传 app）时 byFeature 按 appSlug 拆桶，同名格式键不得跨应用相加
+	// 全部应用（不传 app）时按产品过滤口径正常聚合
 	res = doAuthedJSON(t, router, http.MethodGet, "/api/v1/admin/analytics/summary?days=7", token, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("summary(all) status=%d body=%s", res.Code, res.Body.String())
-	}
-	var all store.TrackingSummary
-	if err := json.Unmarshal(res.Body.Bytes(), &all); err != nil {
-		t.Fatalf("decode summary(all): %v", err)
-	}
-	if len(all.ByFeature) != 2 || all.ByFeature[0].Key != "sujiya/jpg" || all.ByFeature[0].Count != 2 ||
-		all.ByFeature[1].Key != "sujiya/png" || all.ByFeature[1].Count != 1 {
-		t.Errorf("ByFeature(all) = %+v, want sujiya/jpg=2, sujiya/png=1（全部应用拆桶）", all.ByFeature)
 	}
 
 	// 不存在的应用 → 404
@@ -377,8 +365,6 @@ func TestAdminAnalyticsExport(t *testing.T) {
 		"byVersion,0.5.0,1",
 		"byOS,Windows,2",
 		"byArch,x86_64,2",
-		"byFeature,jpg,3",
-		"byFeature,png,1",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("CSV 缺少 %q:\n%s", want, body)
@@ -411,7 +397,7 @@ func TestCSVSafe(t *testing.T) {
 }
 
 // TestAdminAnalyticsExportSanitizesCells 覆盖：客户端可控字段（licenseStatus / version /
-// os / arch / formats 键）以 =、+、-、@ 开头时，导出的 CSV 单元格必须被转义，
+// os / arch）以 =、+、-、@ 开头时，导出的 CSV 单元格必须被转义，
 // 防止管理员在 Excel 中打开时执行公式。
 func TestAdminAnalyticsExportSanitizesCells(t *testing.T) {
 	st, router, token, _ := newAnalyticsFixture(t)
@@ -426,7 +412,7 @@ func TestAdminAnalyticsExportSanitizesCells(t *testing.T) {
 		LicenseStatus: `=HYPERLINK("http://evil.example")`, Version: "+200",
 		OS: "@SUM(1+1)", Arch: "-1",
 		EventAt: now, ReceivedAt: now,
-		Payload: []byte(`{"formats":{"=cmd":1}}`),
+		Payload: []byte(`{}`),
 	}
 	if err := st.RecordTrackingEvent(ctx, &ev); err != nil {
 		t.Fatalf("RecordTrackingEvent: %v", err)
@@ -442,7 +428,6 @@ func TestAdminAnalyticsExportSanitizesCells(t *testing.T) {
 		"'+200",
 		"'@SUM",
 		"'-1",
-		"'=cmd",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("导出 CSV 缺少转义内容 %q:\n%s", want, body)

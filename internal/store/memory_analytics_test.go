@@ -174,33 +174,6 @@ func TestMemoryTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
 	}
 }
 
-func TestMemoryFeatureDistribution(t *testing.T) {
-	s := NewMemoryStore()
-	ctx := context.Background()
-	idx := s.appBySlug["sujiya"]
-	appID := s.apps[idx].ID
-	now := time.Now()
-	events := []TrackingEvent{
-		{AppID: appID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro",
-			Version: "0.5.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"jpg":2,"png":1}}`)},
-		{AppID: appID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free",
-			Version: "0.5.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"jpg":1}}`)},
-	}
-	for i := range events {
-		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
-			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
-		}
-	}
-	sum, err := s.TrackingSummary(ctx, "sujiya", 7)
-	if err != nil {
-		t.Fatalf("TrackingSummary: %v", err)
-	}
-	if len(sum.ByFeature) != 2 || sum.ByFeature[0].Key != "jpg" || sum.ByFeature[0].Count != 3 ||
-		sum.ByFeature[1].Key != "png" || sum.ByFeature[1].Count != 1 {
-		t.Errorf("ByFeature = %+v, want jpg=3, png=1", sum.ByFeature)
-	}
-}
-
 func TestMemoryListAnalyticsOutboxOmitsPayload(t *testing.T) {
 	s := NewMemoryStore()
 	ctx := context.Background()
@@ -230,118 +203,6 @@ func TestMemoryListAnalyticsOutboxOmitsPayload(t *testing.T) {
 	}
 }
 
-func TestMemoryFeatureDistributionCoercesMalformedValues(t *testing.T) {
-	now := time.Now()
-	events := []TrackingEvent{
-		{AppID: 1, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro",
-			Version: "0.5.0", OS: "Windows", ReceivedAt: now,
-			Payload: []byte(`{"formats":{"jpg":"2","png":5,"bad":9999999999999999999,"negative":"-1","decimal":"2.5","nested":{},"null":null}}`)},
-		{AppID: 1, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free",
-			Version: "0.5.0", OS: "Windows", ReceivedAt: now,
-			Payload: []byte(`{"formats":null}`)},
-		{AppID: 1, EventType: "session", DeviceID: "dev-c", LicenseStatus: "free",
-			Version: "0.5.0", OS: "Windows", ReceivedAt: now,
-			Payload: []byte(`{"formats":{"jpg":1,"png":"3"}}`)},
-	}
-
-	got := map[string]int64{}
-	for _, c := range featureCounts(events, 0, now.Add(-time.Hour), map[int64]string{1: "sujiya"}) {
-		got[c.Key] = c.Count
-	}
-	if got["sujiya/jpg"] != 3 || got["sujiya/png"] != 8 {
-		t.Fatalf("ByFeature = %+v, want sujiya/jpg=3, sujiya/png=8", got)
-	}
-	for _, key := range []string{"sujiya/bad", "sujiya/negative", "sujiya/decimal", "sujiya/nested", "sujiya/null"} {
-		if got[key] != 0 {
-			t.Errorf("ByFeature[%s] = %d, want 0", key, got[key])
-		}
-	}
-}
-
-// TestMemoryFeatureDistributionSplitsByApp 覆盖 byFeature 拆桶口径：全部应用时同名
-// formats 键（如两类产品各自的 "png"）必须按 "appSlug/格式" 拆开，不得跨应用相加；
-// 指定单应用时保持纯格式键。
-func TestMemoryFeatureDistributionSplitsByApp(t *testing.T) {
-	s := NewMemoryStore()
-	ctx := context.Background()
-	sujiyaID := s.apps[s.appBySlug["sujiya"]].ID
-	jianqiexiaID := s.apps[s.appBySlug["jianqiexia"]].ID
-	now := time.Now()
-	events := []TrackingEvent{
-		{AppID: sujiyaID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro",
-			Version: "0.5.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"png":2}}`)},
-		{AppID: jianqiexiaID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free",
-			Version: "0.1.0", OS: "Windows", ReceivedAt: now, Payload: []byte(`{"formats":{"png":3,"txt":1}}`)},
-	}
-	for i := range events {
-		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
-			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
-		}
-	}
-
-	sum, err := s.TrackingSummary(ctx, "", 7) // 全部应用
-	if err != nil {
-		t.Fatalf("TrackingSummary: %v", err)
-	}
-	got := map[string]int64{}
-	for _, c := range sum.ByFeature {
-		got[c.Key] = c.Count
-	}
-	if got["sujiya/png"] != 2 || got["jianqiexia/png"] != 3 || got["jianqiexia/txt"] != 1 {
-		t.Fatalf("ByFeature = %+v, want sujiya/png=2, jianqiexia/png=3, jianqiexia/txt=1（同名键跨应用不得相加）", sum.ByFeature)
-	}
-	if got["png"] != 0 {
-		t.Fatalf("ByFeature 出现未拆桶的裸键 png: %+v", sum.ByFeature)
-	}
-
-	one, err := s.TrackingSummary(ctx, "sujiya", 7) // 指定单应用：纯格式键
-	if err != nil {
-		t.Fatalf("TrackingSummary(sujiya): %v", err)
-	}
-	if len(one.ByFeature) != 1 || one.ByFeature[0].Key != "png" || one.ByFeature[0].Count != 2 {
-		t.Fatalf("ByFeature(sujiya) = %+v, want png=2", one.ByFeature)
-	}
-}
-
-func TestFeatureFormatValueMirrorsPostgresCoercion(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		want int64
-		ok   bool
-	}{
-		{name: "plain number", raw: `5`, want: 5, ok: true},
-		{name: "numeric string", raw: `"5"`, want: 5, ok: true},
-		{name: "nine digit number", raw: `999999999`, want: 999999999, ok: true},
-		{name: "too many digits", raw: `9999999999999999999`, want: 0, ok: false},
-		{name: "too many digit string", raw: `"9999999999999999999"`, want: 0, ok: false},
-		{name: "negative", raw: `-1`, want: 0, ok: false},
-		{name: "decimal", raw: `2.5`, want: 0, ok: false},
-		{name: "boolean", raw: `true`, want: 0, ok: false},
-		{name: "null", raw: `null`, want: 0, ok: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := featureFormatValue([]byte(tt.raw))
-			if got != tt.want || ok != tt.ok {
-				t.Fatalf("featureFormatValue(%s) = (%d, %v), want (%d, %v)", tt.raw, got, ok, tt.want, tt.ok)
-			}
-		})
-	}
-}
-
-func TestAddFeatureCountClampsAtMaxInt64(t *testing.T) {
-	if got := addFeatureCount(10, 5); got != 15 {
-		t.Fatalf("addFeatureCount(10, 5) = %d, want 15", got)
-	}
-	if got := addFeatureCount(maxInt64-5, 10); got != maxInt64 {
-		t.Fatalf("addFeatureCount(maxInt64-5, 10) = %d, want %d", got, maxInt64)
-	}
-	if got := addFeatureCount(maxInt64, 1); got != maxInt64 {
-		t.Fatalf("addFeatureCount(maxInt64, 1) = %d, want %d", got, maxInt64)
-	}
-}
-
 // TestMemoryTrackingRetention 覆盖留存分析：cohort 日 = 设备首次活跃日，
 // 留存点为 cohort 日 + 1/3/7/14/30 天仍活跃的设备数/率；未到期点不返回；
 // 窗口内零 cohort 日期补齐；按 app 过滤与不存在 app 返回 ErrNotFound。
@@ -362,7 +223,7 @@ func TestMemoryTrackingRetention(t *testing.T) {
 	// 设备 d1：昨天首次活跃 + 今天不活跃（第 1 天流失）
 	// 设备 d2：4 天前首次活跃 + 昨天活跃（第 3 天留存）
 	// 设备 d3：今天首次活跃（未到期，无留存点）
-	// 设备 other：属于另一个 app（sujiya），不应计入 image-viewer 过滤结果
+	// 设备 other：属于另一个 app（sujiya），不应计入该 app（jianqiexia）的过滤结果
 	app, err := s.GetAppBySlug(ctx, "jianqiexia")
 	if err != nil {
 		t.Fatalf("GetAppBySlug: %v", err)

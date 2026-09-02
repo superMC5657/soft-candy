@@ -12,7 +12,7 @@ func TestSessionLogsParsedPayload(t *testing.T) {
 	var buf bytes.Buffer
 	c := &Session{Out: &buf}
 	err := c.Handle(context.Background(), Request{
-		AppSlug: "zffmpeg",
+		AppSlug: "z-ffmpeg",
 		Payload: []byte(`{
 			"deviceId": "0b8522fa-a440-4161-8e93-d5cd5b19ffc5",
 			"licenseStatus": "pro",
@@ -31,7 +31,7 @@ func TestSessionLogsParsedPayload(t *testing.T) {
 	out := buf.String()
 	for _, want := range []string{
 		"[analytics][session]",
-		"app=zffmpeg",
+		"app=z-ffmpeg",
 		"deviceId=0b8522fa-a440-4161-8e93-d5cd5b19ffc5",
 		"licenseStatus=pro",
 		"version=0.3.0",
@@ -51,7 +51,7 @@ func TestSessionSinksCanonicalEvent(t *testing.T) {
 	}}
 	err := c.Handle(context.Background(), Request{
 		AppID:   7,
-		AppSlug: "zffmpeg",
+		AppSlug: "z-ffmpeg",
 		Payload: []byte(`{"deviceId":"dev-1","licenseStatus":"free","version":"0.3.0","os":"Windows 10","arch":"x86_64","sessionStart":100,"sessionEnd":160}`),
 	})
 	if err != nil {
@@ -78,7 +78,7 @@ func TestSessionToleratesUnknownFields(t *testing.T) {
 	c := &Session{Out: &buf}
 	// 自有字段（presets / ffmpegDownloaded / 嵌套 events）不应导致解析失败
 	payload := `{"deviceId":"dev-1","licenseStatus":"pro","version":"0.3.0","os":"Windows 10 (19045)","arch":"x86_64","sessionStart":1788114825,"sessionEnd":1788114825,"commandsExported":0,"ffmpegDownloaded":0,"hwAccelJobs":0,"presets":{"exported":0,"imported":0,"saved":0},"events":{"page_view:/":1,"page_view:/history":2}}`
-	if err := c.Handle(context.Background(), Request{AppSlug: "zffmpeg", Payload: []byte(payload)}); err != nil {
+	if err := c.Handle(context.Background(), Request{AppSlug: "z-ffmpeg", Payload: []byte(payload)}); err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
 	if !strings.Contains(buf.String(), "duration=0s") {
@@ -89,7 +89,7 @@ func TestSessionToleratesUnknownFields(t *testing.T) {
 func TestSessionRejectsInvalidPayload(t *testing.T) {
 	var buf bytes.Buffer
 	c := &Session{Out: &buf}
-	if err := c.Handle(context.Background(), Request{AppSlug: "zffmpeg", Payload: []byte(`not-json`)}); err == nil {
+	if err := c.Handle(context.Background(), Request{AppSlug: "z-ffmpeg", Payload: []byte(`not-json`)}); err == nil {
 		t.Fatal("Handle should fail for invalid JSON")
 	}
 }

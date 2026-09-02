@@ -575,10 +575,6 @@ func TestPGTrackingEvents(t *testing.T) {
 	if len(sum.ByOS) != 2 {
 		t.Errorf("ByOS 长度 = %d, want 2", len(sum.ByOS))
 	}
-	if len(sum.ByFeature) != 2 || sum.ByFeature[0].Key != "sujiya/jpg" || sum.ByFeature[0].Count != 9 ||
-		sum.ByFeature[1].Key != "sujiya/png" || sum.ByFeature[1].Count != 1 {
-		t.Errorf("ByFeature = %+v, want sujiya/jpg=9, sujiya/png=1（全部应用按 appSlug 拆桶）", sum.ByFeature)
-	}
 
 	// 按应用过滤：sujiya 3 条
 	only, err := s.TrackingSummary(ctx, "sujiya", 14)
@@ -645,116 +641,6 @@ func TestPGTrackingSummaryWindowStartsAtLocalDay(t *testing.T) {
 	}
 	if len(sum.ByLicense) != 1 || sum.ByLicense[0].Count != 1 {
 		t.Errorf("ByLicense = %+v, want 仅 pro 1 条会话", sum.ByLicense)
-	}
-}
-
-// TestPGTrackingSummaryClampsFeatureCounts 覆盖 review 修复：客户端可上报超长/超大的
-// formats 计数（如接近 int64 上限），聚合必须被钳制而不是让 SUM(bigint) 扫描 int64 溢出
-// 或超长字符串 cast bigint 报错导致 /admin/analytics/* 返回 500。
-func TestPGTrackingSummaryClampsFeatureCounts(t *testing.T) {
-	s := pg(t)
-	ctx := context.Background()
-
-	app := &App{Slug: "pg-clamp", Name: "PG 钳制测试", Category: "测试", Price: 1, OnSale: true}
-	if err := s.CreateApp(ctx, app); err != nil {
-		t.Fatalf("CreateApp: %v", err)
-	}
-	t.Cleanup(func() { _ = s.DeleteApp(ctx, app.Slug) })
-
-	now := time.Now()
-	events := []TrackingEvent{
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
-			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
-			Payload: []byte(`{"formats":{"evil":9223372036854775807,"huge19":9999999999999999999,"ok":5}}`)},
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
-			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
-			Payload: []byte(`{"formats":{"evil":9223372036854775807,"ok":3}}`)},
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
-			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
-			Payload: []byte(`{"formats":null}`)},
-		{AppID: app.ID, EventType: "session", DeviceID: "dev-clamp", LicenseStatus: "pro",
-			Version: "0.1.0", OS: "Windows", EventAt: now, ReceivedAt: now,
-			Payload: []byte(`{"formats":{"jpg":"2","ok":4}}`)},
-	}
-	for i := range events {
-		if err := s.RecordTrackingEvent(ctx, &events[i]); err != nil {
-			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
-		}
-	}
-
-	sum, err := s.TrackingSummary(ctx, app.Slug, 14)
-	if err != nil {
-		t.Fatalf("TrackingSummary（超大 formats 计数不应导致 500）: %v", err)
-	}
-	got := map[string]int64{}
-	for _, c := range sum.ByFeature {
-		got[c.Key] = c.Count
-	}
-	// 19 位超限值被钳为 0（原实现 SUM 溢出或 cast 报错），合法小值正常累加
-	if got["ok"] != 12 {
-		t.Errorf("ByFeature[ok] = %d, want 12（合法计数应正常累加）", got["ok"])
-	}
-	if got["evil"] != 0 || got["huge19"] != 0 {
-		t.Errorf("ByFeature = %+v, want evil/huge19 均钳为 0", sum.ByFeature)
-	}
-	if got["jpg"] != 2 {
-		t.Errorf("ByFeature[jpg] = %d, want 2（数字字符串应按 Postgres 规则累加）", got["jpg"])
-	}
-}
-
-// TestPGTrackingSummaryByFeatureSplitsByApp 覆盖 byFeature 拆桶口径：全部应用时同名
-// formats 键（如两类产品各自的 "png"）必须按 "appSlug/格式" 拆开，不得跨应用相加；
-// 指定单应用时保持纯格式键。
-func TestPGTrackingSummaryByFeatureSplitsByApp(t *testing.T) {
-	s := pg(t)
-	ctx := context.Background()
-
-	a, err := s.GetAppBySlug(ctx, "sujiya")
-	if err != nil {
-		t.Fatalf("GetAppBySlug(sujiya): %v", err)
-	}
-	// 其它 PG 测试在本库留下事件（测试共享同一 softcandy_test 库），先清空使全量断言精确
-	if _, err := s.pool.Exec(ctx, `DELETE FROM tracking_events`); err != nil {
-		t.Fatalf("清理 tracking_events 失败: %v", err)
-	}
-	b := &App{Slug: "pg-feature-split", Name: "PG 功能拆桶测试", Category: "测试", Price: 1}
-	if err := s.CreateApp(ctx, b); err != nil {
-		t.Fatalf("CreateApp: %v", err)
-	}
-	now := time.Now()
-	evs := []TrackingEvent{
-		{AppID: a.ID, EventType: "session", DeviceID: "dev-a", ReceivedAt: now, Payload: []byte(`{"formats":{"png":2}}`)},
-		{AppID: b.ID, EventType: "session", DeviceID: "dev-b", ReceivedAt: now, Payload: []byte(`{"formats":{"png":3,"txt":1}}`)},
-	}
-	for i := range evs {
-		if err := s.RecordTrackingEvent(ctx, &evs[i]); err != nil {
-			t.Fatalf("RecordTrackingEvent #%d: %v", i, err)
-		}
-	}
-
-	// 全部应用：同名键拆桶
-	all, err := s.TrackingSummary(ctx, "", 7)
-	if err != nil {
-		t.Fatalf("TrackingSummary(全部): %v", err)
-	}
-	got := map[string]int64{}
-	for _, c := range all.ByFeature {
-		got[c.Key] = c.Count
-	}
-	if got["sujiya/png"] != 2 || got["pg-feature-split/png"] != 3 || got["pg-feature-split/txt"] != 1 {
-		t.Fatalf("ByFeature = %+v, want sujiya/png=2, pg-feature-split/png=3, pg-feature-split/txt=1", all.ByFeature)
-	}
-	if got["png"] != 0 {
-		t.Fatalf("ByFeature 出现未拆桶的裸键 png: %+v", all.ByFeature)
-	}
-
-	// 指定单应用：纯格式键
-	one, err := s.TrackingSummary(ctx, "sujiya", 7)
-	if err != nil {
-		t.Fatalf("TrackingSummary(sujiya): %v", err)
-	}
-	if len(one.ByFeature) != 1 || one.ByFeature[0].Key != "png" || one.ByFeature[0].Count != 2 {
-		t.Fatalf("ByFeature(sujiya) = %+v, want png=2", one.ByFeature)
 	}
 }
 

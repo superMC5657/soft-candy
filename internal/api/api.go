@@ -35,7 +35,7 @@ type Server struct {
 	Pay       pay.Provider
 	Mail      mail.Sender
 	Auth      *auth.Authenticator // 管理后台认证器（nil 时管理端不可用）
-	Analytics *analytics.Registry // 埋点组件注册表（nil 时默认为日志组件）
+	Analytics *analytics.Registry // 埋点组件注册表（默认 fallback 为通用会话组件；nil 时日志兜底）
 	Storage   storage.Uploader    // 安装包上传存储（local / oss）
 	ipLimiter *ipLimiter
 	// analyticsLimiter 是埋点上报限流器（按 产品+IP 维度）；nil 时关闭限流
@@ -52,7 +52,8 @@ func NewServer(cfg *config.Config, st store.Store, provider pay.Provider, sender
 		Store:            st,
 		Pay:              provider,
 		Mail:             sender,
-		Analytics:        analytics.NewRegistry(nil),
+		// 埋点统一走通用会话组件：任何 slug 上报都解析公共字段落库（生产由 main 注入带 Sink 的实例）
+		Analytics:        analytics.NewRegistry(analytics.NewSession()),
 		Storage:          storage.NewUploader(cfg),
 		ipLimiter:        NewIPLimiter(10*time.Minute, 10),
 		analyticsLimiter: NewIPLimiter(time.Minute, analyticsRateLimitPerMin),
@@ -194,7 +195,7 @@ func (s *Server) receiveAnalytics(c *gin.Context) {
 	}
 
 	if s.Analytics == nil {
-		s.Analytics = analytics.NewRegistry(nil)
+		s.Analytics = analytics.NewRegistry(analytics.NewSession())
 	}
 	if err := s.Analytics.Handle(c.Request.Context(), analytics.Request{
 		AppSlug: appSlug,

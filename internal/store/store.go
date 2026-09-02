@@ -192,7 +192,6 @@ type TrackingSummary struct {
 	ByVersion []CountBy      `json:"byVersion"`
 	ByOS      []CountBy      `json:"byOS"`
 	ByArch    []CountBy      `json:"byArch"`
-	ByFeature []CountBy      `json:"byFeature"`
 }
 
 // retentionDays 是留存分析的观察点列表：设备首次活跃日（cohort 日）后第 N 天

@@ -11,7 +11,7 @@ import (
 )
 
 // SessionPayload 是各应用会话统计埋点的公共字段。
-// 应用自有字段（如 zffmpeg 的 events / presets）不在协议解析范围内，
+// 应用自有字段（如 z-ffmpeg 的 events / presets）不在协议解析范围内，
 // 由 payload JSONB 原样保留，后续按需分析。
 type SessionPayload struct {
 	DeviceID      string `json:"deviceId"`
@@ -23,9 +23,9 @@ type SessionPayload struct {
 	SessionEnd    int64  `json:"sessionEnd"`
 }
 
-// Session 是通用会话埋点组件：解析公共字段、打印日志并（可选）落库。
-// 与 ImageViewer 同协议公共字段的接入方（当前是 zffmpeg）注册本组件即可，
-// 无需为每个应用复制解析代码；协议差异较大的应用仍应编写专用 Component。
+// Session 是统一会话埋点组件：解析公共字段、打印日志并（可选）落库。
+// 所有应用共用本组件（main.go 将其注册为 Registry 的 fallback，不按 slug 区分），
+// 应用自有字段由 payload JSONB 原样保留、按需分析；协议差异较大的应用才需要专用 Component。
 type Session struct {
 	Out  io.Writer
 	Sink EventSink

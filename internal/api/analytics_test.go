@@ -17,14 +17,16 @@ import (
 	"soft-candy/internal/store"
 )
 
-func TestAnalyticsEndpointLogsImageViewerPayload(t *testing.T) {
+// TestAnalyticsEndpointLogsSessionPayload 覆盖：任意 slug 的会话上报都由统一 Session
+// 组件处理（fallback 即组件，不按 slug 注册），公共字段解析成日志，自有字段照常忽略。
+func TestAnalyticsEndpointLogsSessionPayload(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	st := store.NewMemoryStore()
 	ctx := t.Context()
 
 	app := &store.App{
-		Slug:                "image-viewer",
-		Name:                "Image Viewer",
+		Slug:                "z-viewer",
+		Name:                "看图王",
 		Category:            "效率工具",
 		Price:               1,
 		Accent:              "#0071E3",
@@ -37,15 +39,15 @@ func TestAnalyticsEndpointLogsImageViewerPayload(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	reg := analytics.NewRegistry(&analytics.Logger{Out: &buf})
-	reg.Register("image-viewer", &analytics.ImageViewer{Out: &buf})
+	// fallback 直接用 Session：任意 slug 上报都解析公共字段（与 main.go 装配一致）
+	reg := analytics.NewRegistry(&analytics.Session{Out: &buf})
 	srv := NewServer(&config.Config{SiteBaseURL: "http://example.com"}, st, &pay.MockProvider{}, &mail.ConsoleSender{})
 	srv.Analytics = reg
 
 	router := gin.New()
 	srv.Register(router)
 
-	res := doJSON(t, router, http.MethodPost, "/api/v1/apps/image-viewer/analytics", map[string]any{
+	res := doJSON(t, router, http.MethodPost, "/api/v1/apps/z-viewer/analytics", map[string]any{
 		"deviceId":      "dev-1",
 		"licenseStatus": "free",
 		"version":       "0.3.3",
@@ -71,7 +73,7 @@ func TestAnalyticsEndpointLogsImageViewerPayload(t *testing.T) {
 	if !got.OK {
 		t.Fatalf("unexpected response: %s", res.Body.String())
 	}
-	if !strings.Contains(buf.String(), "[analytics][image-viewer] app=image-viewer") {
+	if !strings.Contains(buf.String(), "[analytics][session] app=z-viewer") {
 		t.Fatalf("component log not written: %s", buf.String())
 	}
 }

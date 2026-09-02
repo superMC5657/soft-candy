@@ -19,7 +19,7 @@ import (
 	"soft-candy/internal/store"
 )
 
-// newAnalyticsAuthFixture 搭建带 sink 的 image-viewer 埋点组件 + 限流器（低阈值便于测试）。
+// newAnalyticsAuthFixture 搭建带 sink 的统一会话组件（fallback 即组件）+ 限流器（低阈值便于测试）。
 func newAnalyticsAuthFixture(t *testing.T) (*store.MemoryStore, *gin.Engine, string) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
@@ -27,8 +27,8 @@ func newAnalyticsAuthFixture(t *testing.T) (*store.MemoryStore, *gin.Engine, str
 	srv := NewServer(&config.Config{SiteBaseURL: "http://example.com"}, st, &pay.MockProvider{}, &mail.ConsoleSender{})
 	token := enableAdminAuth(t, srv)
 
-	iv := analytics.NewImageViewer()
-	iv.Sink = func(ctx context.Context, e analytics.Event) error {
+	session := analytics.NewSession()
+	session.Sink = func(ctx context.Context, e analytics.Event) error {
 		return st.RecordTrackingEvent(ctx, &store.TrackingEvent{
 			AppID:         e.AppID,
 			EventType:     e.EventType,
@@ -42,7 +42,7 @@ func newAnalyticsAuthFixture(t *testing.T) (*store.MemoryStore, *gin.Engine, str
 			Payload:       e.Payload,
 		})
 	}
-	srv.Analytics.Register("image-viewer", iv)
+	srv.Analytics = analytics.NewRegistry(session)
 	srv.analyticsLimiter = NewIPLimiter(time.Minute, 2) // 阈值 2，第 3 次触发 429
 
 	router := gin.New()
@@ -75,23 +75,23 @@ func postAnalytics(t *testing.T, router http.Handler, slug, bearer string) *http
 func TestAnalyticsRequiresToken(t *testing.T) {
 	st, router, _ := newAnalyticsAuthFixture(t)
 	ctx := context.Background()
-	if err := st.CreateApp(ctx, &store.App{Slug: "image-viewer", Name: "看图王", Category: "工具", Price: 30}); err != nil {
+	if err := st.CreateApp(ctx, &store.App{Slug: "z-viewer", Name: "看图王", Category: "工具", Price: 30}); err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
-	if err := st.SetAnalyticsToken(ctx, "image-viewer", "secret-token-123"); err != nil {
+	if err := st.SetAnalyticsToken(ctx, "z-viewer", "secret-token-123"); err != nil {
 		t.Fatalf("SetAnalyticsToken: %v", err)
 	}
 
 	// 未带 token → 401
-	if res := postAnalytics(t, router, "image-viewer", ""); res.Code != http.StatusUnauthorized {
+	if res := postAnalytics(t, router, "z-viewer", ""); res.Code != http.StatusUnauthorized {
 		t.Errorf("无 token status=%d, want 401 (%s)", res.Code, res.Body.String())
 	}
 	// token 错误 → 401
-	if res := postAnalytics(t, router, "image-viewer", "wrong"); res.Code != http.StatusUnauthorized {
+	if res := postAnalytics(t, router, "z-viewer", "wrong"); res.Code != http.StatusUnauthorized {
 		t.Errorf("错误 token status=%d, want 401", res.Code)
 	}
 	// token 正确 → 200
-	if res := postAnalytics(t, router, "image-viewer", "secret-token-123"); res.Code != http.StatusOK {
+	if res := postAnalytics(t, router, "z-viewer", "secret-token-123"); res.Code != http.StatusOK {
 		t.Errorf("正确 token status=%d, want 200 (%s)", res.Code, res.Body.String())
 	}
 
@@ -124,12 +124,12 @@ func TestAnalyticsRateLimited(t *testing.T) {
 func TestAdminGenerateAnalyticsToken(t *testing.T) {
 	st, router, adminToken := newAnalyticsAuthFixture(t)
 	ctx := context.Background()
-	if err := st.CreateApp(ctx, &store.App{Slug: "image-viewer", Name: "看图王", Category: "工具", Price: 30}); err != nil {
+	if err := st.CreateApp(ctx, &store.App{Slug: "z-viewer", Name: "看图王", Category: "工具", Price: 30}); err != nil {
 		t.Fatalf("CreateApp: %v", err)
 	}
 
 	// 生成 token
-	res := doAuthedJSON(t, router, http.MethodPost, "/api/v1/admin/apps/image-viewer/analytics-token", adminToken, nil)
+	res := doAuthedJSON(t, router, http.MethodPost, "/api/v1/admin/apps/z-viewer/analytics-token", adminToken, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("生成 token status=%d (%s)", res.Code, res.Body.String())
 	}
@@ -144,13 +144,13 @@ func TestAdminGenerateAnalyticsToken(t *testing.T) {
 	}
 
 	// 未登录 → 401
-	res = doAuthedJSON(t, router, http.MethodPost, "/api/v1/admin/apps/image-viewer/analytics-token", "", nil)
+	res = doAuthedJSON(t, router, http.MethodPost, "/api/v1/admin/apps/z-viewer/analytics-token", "", nil)
 	if res.Code != http.StatusUnauthorized {
 		t.Errorf("未登录 status=%d, want 401", res.Code)
 	}
 
 	// 公开接口不暴露 token
-	res = doJSON(t, router, http.MethodGet, "/api/v1/apps/image-viewer", nil)
+	res = doJSON(t, router, http.MethodGet, "/api/v1/apps/z-viewer", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("getApp status=%d", res.Code)
 	}
@@ -166,10 +166,10 @@ func TestAdminGenerateAnalyticsToken(t *testing.T) {
 	}
 
 	// 客户端必须带新 token
-	if res := postAnalytics(t, router, "image-viewer", ""); res.Code != http.StatusUnauthorized {
+	if res := postAnalytics(t, router, "z-viewer", ""); res.Code != http.StatusUnauthorized {
 		t.Errorf("生成后无 token status=%d, want 401", res.Code)
 	}
-	if res := postAnalytics(t, router, "image-viewer", gen.AnalyticsToken); res.Code != http.StatusOK {
+	if res := postAnalytics(t, router, "z-viewer", gen.AnalyticsToken); res.Code != http.StatusOK {
 		t.Errorf("生成后带 token status=%d, want 200", res.Code)
 	}
 

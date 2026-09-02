@@ -1,7 +1,7 @@
 // Package analytics 提供应用埋点接收的扩展点。
 //
-// 当前实现只负责把埋点请求按 appSlug 分发给对应组件并打印日志；
-// 后续接入真实解析、落库或第三方平台时，新增 Component 实现并注册即可。
+// 所有应用统一走通用会话组件（Session 作为 Registry 的 fallback）解析公共字段落库；
+// 协议差异较大的应用才需要新增专用 Component 并按 slug 注册。
 package analytics
 
 import (
