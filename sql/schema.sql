@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS orders (
 -- 迁移：订单等级改由下单请求指定（2026-08-27）。存量订单均产生于
 -- default_license_level='pro' 时期（唯一等级来源），回填 'pro' 保持可结算。
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 0;
+-- 迁移：cdks.max_devices 列默认与产品默认设备数对齐（2026-09-02，2.52 口径）。
+-- 发卡时始终显式传快照值，SET DEFAULT 仅为兜底，存量行不受影响。
+ALTER TABLE cdks ALTER COLUMN max_devices SET DEFAULT 3;
 -- 迁移：下单时快照产品级 activation_limit（2026-09-02），堵住"下单→发卡"窗口内
 -- 产品限额被修改导致卡与购买页展示不一致；0=存量单无快照，发卡回退产品级实时值。
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS license_level TEXT NOT NULL DEFAULT '';
@@ -76,7 +79,7 @@ CREATE TABLE IF NOT EXISTS cdks (
     order_id    BIGINT NOT NULL REFERENCES orders(id),
     app_id      BIGINT NOT NULL REFERENCES apps(id),
     license_level TEXT NOT NULL DEFAULT 'pro',
-    max_devices INT NOT NULL DEFAULT 2, -- 共识：1 CDK = 2 台设备
+    max_devices INT NOT NULL DEFAULT 3, -- 共识：默认 3 台设备（2.52）；发卡时始终显式传快照值，DEFAULT 仅为兜底
     revoked     BOOLEAN NOT NULL DEFAULT FALSE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );

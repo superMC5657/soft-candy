@@ -19,7 +19,7 @@
 | 管理后台（上架、发卡、订单、退款、版本发布、设备解绑） | ✅ 已完成 | 含 Ed25519 多级密钥与设备绑定管理；2026-08-25 补充产品/订单删除（见 2.17） |
 | 版本分发 + 更新检查 API | ✅ 已完成 | 版本 API + 后台发布表单就绪，支持 GitHub / OSS+CDN 下载源、删除已发布版本；安装包上传支持 local / OSS 签名，真实 OSS 联调待凭据；首个产品 z-viewer 的自动更新走其自有 GitHub Releases 通道，v0.5.2 版本条目已录入、前台下载入口生效（见 2.32） |
 | 邮件送达 CDK | ✅ 已完成 | SMTP 实现含超时加固与 RFC 2047 中文主题；默认 console 回退；真实授权码已实测（2026-08-25 前，QQ 邮箱成功送达收件箱，`go run ./scripts/mailtest <收件邮箱>`） |
-| 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符待替换 |
+| 联系邮箱 + FAQ | ✅ 已完成 | FAQ 9 条目；联系邮箱为占位符，可用构建期 `VITE_SUPPORT_EMAIL` 覆盖（见 4.2） |
 | 客户端激活系统（共识第 3 节） | ✅ 已完成 | 每应用独立 Ed25519 keypair、多等级、激活/续验 API、设备绑定与可用次数；激活/续验已升级为「激活码 + 购买邮箱」双凭证鉴权；首个真实客户端 demo（看图王 z-viewer）已接入实测（见 2.16） |
 | 应用埋点接收接口（预留） | ✅ 基础版 + 落库/看板 + 鉴权限流 + 留存分析 + 全应用统一组件完成 | `POST /api/v1/apps/:slug/analytics`；2026-08-31 起任意 slug 都由统一 Session 组件解析公共字段落库，slug 改名免疫（见 2.42）；首个接入方看图王（产品标识 z-viewer）已真实上报；canonical event 已落库 `tracking_events`，管理端数据看板（见 2.18）与按日留存分析（见 2.30）；per-app token 鉴权与频率限制（见 2.19）；第二个接入方 z-ffmpeg（见 2.34） |
 | 生产部署（备案域名、systemd、Nginx、HTTPS） | ❌ 未开始 | 仅本地开发环境 |
@@ -109,6 +109,7 @@
 - `POST /api/v1/apps/:slug/analytics`：统一接收应用埋点，按 appSlug 分发到 `internal/analytics` 注册表
 - 组件接口 `analytics.Component`：后续新应用只需注册自定义解析组件，无需改路由
 - z-viewer 小组件：按现有会话统计负载解析，当前只打印日志，不落库
+  （该专用组件后随 2.34 / 2.42 废弃，改统一 Session 组件落库）
 - 首个接入方（看图王）已完成客户端实现并真实上报（见 2.16）
 - 契约与错误码见 `docs/api-for-app/client-analytics.md`
 
@@ -305,7 +306,7 @@ z-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\z-viewer`�
   Memory `DeleteApp` 级联清理 `trackingEvents`，与 Postgres `ON DELETE CASCADE` 一致；
   概览/趋势/分组统一从本地自然日零点起算（新增 camelCase 原始 JSON 断言、Memory 删除级联测试、
   双实现跨日边界测试）
-- **未做**：失败重试队列、Web/Wails SDK、外部平台导出
+- **未做**：失败重试队列（后随 2.27 落地）、Web/Wails SDK、外部平台导出（见 4.7，明确不做）
 
 ### 2.19 ✅ 邮件异步发信 + 埋点鉴权与限流（2026-08-25）
 
@@ -314,7 +315,7 @@ z-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\z-viewer`�
   `main.go` 统一接入（`console` / `smtp` 均生效），支付回调、补发、退款邮件不再被 SMTP 阻塞；
   优雅关停时先 drain 队列再退出（独立 5s 预算，超时丢弃剩余；评审修复见 2.20）。
   **边界**：postgres 模式已改用持久化队列（Send 先落库 `mail_outbox`，进程退出/崩溃不丢未发邮件，见 2.21）；
-  memory 模式仍走内存队列（本地联调，持久化无意义）。邮件只是辅助送达通道（页面展示为主），
+  memory 模式仍走内存队列（本地联调，持久化无意义；后随 2.22 统一复用持久化队列语义）。邮件只是辅助送达通道（页面展示为主），
   即使落库后仍依赖 worker 最终送达。
 - **埋点鉴权**：`apps.analytics_token` 列（幂等迁移）+ Store `SetAnalyticsToken`（双实现）；
   管理后台产品列表新增「埋点 Token」按钮，`POST /admin/apps/{slug}/analytics-token` 生成 32 字节随机
@@ -382,6 +383,7 @@ z-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\z-viewer`�
 - **埋点看板导出/增强**：新增 `GET /admin/analytics/export` CSV 导出
   （totals/daily/license/version/os/arch/byFeature），看板新增「按架构」「按图片格式」维度，
   `byFeature` 从 z-viewer `formats` 负载聚合，前端「导出 CSV」按钮
+  （「按架构」后随 2.49、「按图片格式」后随 2.43 / 2.45 整体移除）
 - **安装包上传**：新增 `internal/storage.Uploader`（`LocalUploader` + 阿里云 OSS REST 签名上传器）、
   `POST /admin/binaries`、版本发布表单「上传安装包」；无 OSS 凭据时写 `UPLOAD_DIR/binaries` 经 `/uploads` 服务，
   真实 OSS 联调待 bucket / AccessKey / CDN 域名
@@ -416,6 +418,7 @@ z-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\z-viewer`�
   原 `SUM(f.value::bigint)` 对接近 int64 上限的值求和会溢出、超长数字字符串直接 cast 报错，
   导致 `/admin/analytics/summary` 与 `/export` 返回 500。聚合改为：正则限 9 位数字（单值 ≤ 10 亿，
   cast 必然安全）+ `LEAST(SUM(...), 9223372036854775807)` 钳制总和，恶意负载不再打挂看板
+  （相关聚合代码后随 2.45 移除，钳制防御随之失效）
 - **CSV 导出公式注入（P3）**：客户端可控的 licenseStatus / version / os / arch / formats 键
   原样写入 CSV，`=HYPERLINK(...)` 等会在 Excel/LibreOffice 中被当公式执行。
   新增 `csvSafe` 对以 `= + - @ tab CR` 开头的单元格加单引号前缀
@@ -432,6 +435,7 @@ z-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\z-viewer`�
   合法 z-viewer 负载可能带 `"formats": null`，使 `/admin/analytics/summary` 与
   `/admin/analytics/export` 同时失败。谓词增加
   `jsonb_typeof(te.payload -> 'formats') = 'object'`，并扩展 PG 集成测试覆盖。
+  （相关 byFeature 查询后随 2.45 移除）
 - **Memory featureCounts 聚合语义不一致（P3）**：原实现解码为 `map[string]int`，数字字符串或
   超 int64 值会让整条事件被跳过，重复求和还可能溢出。现改为按原始 JSON 值处理，只累加与
   Postgres 相同的 1..9 位十进制数字（含数字字符串），并在累加时钳制到 `MaxInt64`。
@@ -501,6 +505,8 @@ z-viewer（看图王，**Tauri 2 + Rust**，仓库 `Z:\rust_workplace\z-viewer`�
 - **验证**：`go test ./internal/analytics ./internal/store ./internal/api` 全绿。
 
 ### 2.29 ✅ 埋点看板功能分布按产品隔离（2026-08-27）
+
+（本节 byFeature 口径与「功能使用分布」卡片后随 2.43 / 2.45 整体移除，仅作历史记录）
 
 评审发现「按图片格式」维度（`byFeature`）把 z-viewer 特有的 `formats` 负载当通用维度聚合：
 未指定 `app`（全部应用）时所有产品的 `payload.formats` 混入同一个列表，不同产品同名格式键会被
@@ -744,7 +750,7 @@ AdminLicenses 在 onMounted 手动补一次列表加载。
 
 后续（未做，已登记 `docs/llm-next-backlog/spec.md` C 节候选）：客户端（z-ffmpeg 等）侧
 配合改造——激活请求传空 level 由服务端按激活码等级签发、离线验签按令牌内 level 查
-`licensePublicKeys` 表选公钥。
+`licensePublicKeys` 表选公钥。（属 z-ffmpeg 客户端仓库侧工作，本仓库服务端已支持空 level 回落）
 
 ### 2.42 ✅ 埋点全应用统一 Session 组件（slug 改名免疫）+ 看板全量视图精简（2026-09-01）
 
@@ -758,7 +764,7 @@ AdminLicenses 在 onMounted 手动补一次列表加载。
   并落库 `tracking_events`，落库失败仍走 `analytics_outbox` 排队重试。`api.Server` 默认
   Registry 的 fallback 同步改为 Session（无 Sink）；`Logger` 仅保留为 `NewRegistry(nil)`
   的最终兜底。自有字段不经组件解析、完整存 `payload JSONB`，byFeature（`payload->'formats'`）
-  聚合与看板功能分布不受影响。
+  聚合与看板功能分布不受影响（后随 2.43 / 2.45 移除，应用专属看板口径见 2.44）。
 - **行为变化**：公共字段类型不匹配（如 `deviceId` 传数字）从"Logger 静默吞掉"变为
   `502 ANALYTICS_PROCESSING_FAILED`，协议错误显式暴露。
 - **前端**：数据看板全量视图移除右下角「功能使用分布」占位卡片；功能分布仍在选中具体
@@ -779,9 +785,10 @@ AdminLicenses 在 onMounted 手动补一次列表加载。
 - **前端**：`AdminAnalytics.vue` 彻底移除「功能使用分布」卡片（含选中具体产品时的数据卡片
   与全量视图占位提示，2.42 曾保留前者）。数据看板页现展示：概览卡片、每日会话趋势、
   留存分析、按授权状态/版本/系统/架构四张分组表、CSV 导出。
+  （「按架构」分组表后随 2.49 移除，现为按授权状态/版本/系统三张）
 - **API 不变**：`/admin/analytics/summary` 与 `/export` 仍返回 `byFeature`（口径不变：
   指定 `app` 时纯格式名、全量时 `appSlug/格式` 拆桶防混加，含 int64 钳制防御），
-  供未来应用专属看板直接复用；后端零改动。
+  供未来应用专属看板直接复用；后端零改动。（后被 2.45 推翻：byFeature 整体移除）
 - **验证**：vite 构建通过，改动组件 script 经 node --check 校验；后端无改动。
 - **文档**：`docs/tracking-design.md` §6.1 与演进待办、`docs/api.md` summary 接口描述同步。
 
@@ -906,11 +913,11 @@ z-ffmpeg 等其他自有维度需新增对应聚合（`payload->'events'` 等）
 - **文档**：`docs/consensus.md`（共识默认设备数）、`docs/api.md`（字段说明）、
   `docs/project-status.md`（1.x 概览）同步「默认 3」；
 - **说明**：仅改"创建时默认"，存量产品与已发 CDK 的 `max_devices` 不受影响
-  （快照语义，见 2.51 讨论）；cdks.max_devices 发卡时仍显式跟随产品限额快照。
+  （快照语义，见 2.53 下单快照）；cdks.max_devices 发卡时仍显式跟随产品限额快照。
 
 ### 2.53 ✅ 激活码设备数运营三件套（2026-09-02）
 
-落实 2.51 讨论定性的三项改进（快照语义保留，补齐运营能力与发卡窗口）：
+落实 2.52 前后讨论定性的三项改进（快照语义保留，补齐运营能力与发卡窗口）：
 
 - **单卡调整**：`store.UpdateCDKMaxDevices`（Postgres/Memory 双实现，已拉黑卡拒绝）+
   `PUT /admin/apps/:slug/cdks/:code/max-devices`（1-100 校验）；管理端「设备绑定」页
@@ -951,6 +958,31 @@ z-ffmpeg 等其他自有维度需新增对应聚合（`payload->'events'` 等）
   （改动前遗留）；
 - 本文档：2.54–2.58 五个小节合并为上方的单一小节，只保留最终状态；
 - **验证**：`npm run build` 成功。
+
+### 2.60 ✅ 全库文档一致性审计与失效内容清理（2026-09-02）
+
+对全部文档（project-status / consensus / CONTEXT / api / tracking-design /
+frontend-design / llm-next-backlog / .scratch）做一次对照代码的通读审计：
+
+- **project-status.md**：为 9 处「后文推翻前文但前文无标注」的 changelog 表述补上
+  「后随 2.xx」指针（2.7 z-viewer 专用组件废弃、2.18 未做清单、2.19 memory 队列、
+  2.22 byArch/byFeature、2.24/2.25 聚合修复随 2.45 失效、2.29/2.42/2.43 byFeature 口径）；
+  修正 2.52/2.53 误引「2.51 讨论」的交叉引用（该讨论未成文，改为指向 2.53 下单快照）；
+  概览联系邮箱补 `VITE_SUPPORT_EMAIL` 口径、2.41 客户端侧未做项补归属说明、
+  4.5 的 byFeature 措辞改为应用专属看板口径；
+- **consensus.md**：补 2.47（免费软件）与 2.52/2.53（默认 3 + 设备数快照语义）两条修订行；
+- **CONTEXT.md**：术语表与核心流补齐 level 回落、免费软件、订单/激活码设备数快照、
+  埋点 outbox 等 2.41–2.53 引入的概念；
+- **tracking-design.md**：看板分组描述移除已删的「架构」维度（补 2.49 移除说明）；
+- **api.md**：订单/产品示例 `activationLimit` 2 → 3；**frontend-design.md**：草图
+  「2 台设备」→ 3，删除无代码对应的「卡片网格区 1024px」；
+- **llm-next-backlog/spec.md**：头部更新日期 2026-08-30 → 2026-09-02；
+- **.scratch/z-ffmpeg-analytics-session**：补「方案已被 2.42 统一 Session 取代」后记；
+- **顺带代码口径修正**：支付回调结算的设备数兜底 `maxUses = 2 → 3`（与 2.52/2.53
+  「默认 3」一致，2.53 只改了补发兜底的同类遗漏点）；`sql/schema.sql` 的
+  `cdks.max_devices` 列注释更新并补 `SET DEFAULT 3` 幂等迁移（发卡始终显式传值，
+  DEFAULT 仅为兜底）；
+- **验证**：`go build` / `go test ./...` 全绿。
 
 ## 3. 当前本地运行方式
 
@@ -1054,7 +1086,8 @@ go build -o .dev/backend.exe .
 - 未完成：~~更丰富看板维度（留存分析）~~（已随 2.30 完成：cohort = 设备首次活跃日的每日留存表）；
   ~~Web/Wails SDK、外部平台导出~~（已明确不做，
   见 4.7：客户端直接按接入指南埋点章节上报，埋点仅服务本店看板）；
-  z-ffmpeg 自有字段（events 页面访问 / presets 等）进看板 byFeature 暂不做，数据已在 payload JSONB 中按需可查；
+  z-ffmpeg 自有字段（events 页面访问 / presets 等）进看板暂不做（原 byFeature 机制已随 2.45 移除，
+  数据保留在 payload JSONB 中按需可查，应用专属看板口径见 2.44）；
   功能使用分布已前后端整体移除（见 2.43 / 2.45），应用专属看板列入未来计划（见 2.44，未开始）
 
 ### ~~4.6 仓库收尾与质量项（2026-08-17 排查成文，计划待审阅）~~

@@ -250,7 +250,8 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
 - **落库尽力而为**：解析失败返回 502；落库失败只记日志不阻塞客户端（存储故障不应拖累上报）
 - **管理端看板**：`GET /api/v1/admin/analytics/summary?app=&days=`，返回
   概览数字（会话/活跃设备/Pro/Free）、每日趋势（北京时间自然日、零值补齐）、
-  按授权状态/版本/系统/架构分组（通用字段，全部产品可一起比较）。
+  按授权状态/版本/系统分组（通用字段，全部产品可一起比较；「按架构 byArch」已于
+  2026-09-02 随 2.49 整体移除）。
   功能使用分布（`byFeature`，来自各产品自定义 payload 字段）**已整体移除（2026-09-01）**：
   前端卡片删除、API 不再返回 `byFeature`、store 聚合代码删除；自有字段数据仍完整保留在
   `payload JSONB`，未来应用专属看板需重新实现聚合。前端 `/admin/analytics` 页面展示

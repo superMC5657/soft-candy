@@ -389,7 +389,8 @@ func (s *Server) settle(c *gin.Context, orderNo string) (*store.Order, error) {
 	}
 	maxUses := order.ActivationLimit
 	if maxUses <= 0 {
-		maxUses = 2
+		// 存量单无设备数快照时的兜底，与产品默认激活设备数一致（2.52 起 3）
+		maxUses = 3
 	}
 	// 订单等级由下单请求指定并落库；空值只可能是异常数据，拒绝签发而不是兜底默认等级。
 	if order.LicenseLevel == "" {

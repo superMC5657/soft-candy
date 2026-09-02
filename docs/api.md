@@ -60,7 +60,7 @@
   "price": 68,
   "email": "user@example.com",
   "cdk": "SDX4-K9TP-2M7Q-W3HZ",
-  "activationLimit": 2,
+  "activationLimit": 3,
   "licenseLevel": "pro",
   "createdAt": "2026-08-11T12:34:56+08:00",
   "paidAt": "2026-08-11T12:36:02+08:00"
@@ -113,7 +113,7 @@ pending ──虎皮椒异步回调验签成功──▶ paid ──管理后台
   "coverImageUrl": "",
   "downloadUrl": "https://cdn.example.com/sujiya/1.2.10/setup.exe",
   "onSale": true,
-  "activationLimit": 2,
+  "activationLimit": 3,
   "licenseLevels": [ { "name": "pro", "label": "专业版", "description": "…" } ],
   "features": [ { "title": "…", "text": "…", "imageUrl": "" } ]
 }

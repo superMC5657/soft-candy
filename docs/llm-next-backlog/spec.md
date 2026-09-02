@@ -1,7 +1,7 @@
 # 大模型下一步可执行任务清单（A 类已执行）✅
 
 > Status: resolved
-> 更新日期：2026-08-30
+> 更新日期：2026-09-02
 > 用途：从 `docs/project-status.md`、`docs/tracking-design.md` 与仓库当前实现梳理出的后续任务。
 > 本文件由候选盘点转为实施记录；真实支付/SMTP/OSS/域名联调仍需人工前置。
 
