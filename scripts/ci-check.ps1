@@ -15,6 +15,8 @@ try {
     Write-Host '[ci] npm build'
     Push-Location web
     try { npm run build } finally { Pop-Location }
+    Write-Host '[ci] docs consistency'
+    & (Join-Path $PSScriptRoot 'check-docs.ps1')
     Write-Host '[ci] ok'
 } finally {
     Pop-Location

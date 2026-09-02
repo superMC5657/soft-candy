@@ -128,7 +128,7 @@ soft-candy/
 | `pwsh scripts/e2e-admin.ps1` | 管理端 API 全流程 e2e 验证 |
 | `go run ./scripts/mailtest <收件邮箱>` | 按 SMTP 配置发测试邮件，验证送达 |
 | `go run ./scripts/totcp <BASE32_SECRET>` | 打印管理端 TOTP 动态码 |
-| `pwsh scripts/ci-check.ps1` | 本地 CI：`go vet` + `go test` + `npm run build` |
+| `pwsh scripts/ci-check.ps1` | 本地 CI：`go vet` + `go test` + `npm run build` + 文档一致性检查 |
 | `pwsh scripts/smoke-public.ps1` | 对运行中的服务做前台路由/公开 API smoke（默认 `:8080`） |
 | `pwsh scripts/deploy/build-release.ps1` | 构建发布单二进制 `dist/soft-candy.exe` |
 | 详见 [scripts/deploy/README.md](scripts/deploy/README.md) | 生产部署模板：systemd / Nginx / 备份 / 安装脚本 |
@@ -142,10 +142,11 @@ soft-candy/
 | [docs/consensus.md](docs/consensus.md) | 需求共识：定位、商业模式、授权与分发方案、MVP 边界（实现的权威依据） |
 | [CONTEXT.md](CONTEXT.md) | 领域术语与核心流说明（单上下文仓库） |
 | [docs/adr/](docs/adr/) | 架构决策记录：授权、邮件 outbox、埋点、单二进制部署 |
-| [docs/project-status.md](docs/project-status.md) | 项目状态单一入口：已完成/规划中工作、本地环境搭建 |
+| [docs/project-status.md](docs/project-status.md) | 项目状态单一入口：概览、规划中工作、本地环境搭建、风险备忘（只维护「当前状态」） |
+| [docs/changelog.md](docs/changelog.md) | 版本历史（2.1 起追加式记录，与 commit 标题版本号一致） |
 | [docs/api.md](docs/api.md) | 商店前后端 API 契约 |
 | [docs/api-for-app/soft-candy-integration-guide.md](docs/api-for-app/soft-candy-integration-guide.md) | 上架应用（桌面客户端，框架不限）接入指南（单文件自包含，可直接发给接入方 / AI 编码助手）：授权激活、埋点上报、检查更新；首个接入方看图王（产品标识 z-viewer）已实测 |
 | [docs/tracking-design.md](docs/tracking-design.md) | 埋点上报与解析设计 |
 | [docs/frontend-design.md](docs/frontend-design.md) | 前端设计：设计令牌、信息架构、各页说明 |
 | [docs/design/](docs/design/) | UI 草图（首页 / 详情 / 下单流程） |
-| [docs/llm-next-backlog/spec.md](docs/llm-next-backlog/spec.md) | 大模型可执行任务清单（A 类已全部落地，剩余项需人工凭据） |
+| [docs/llm-next-backlog/spec.md](docs/llm-next-backlog/spec.md) | 已归档的历史任务清单（A 类全部落地）；仍有效的待办以 project-status §4 为准 |

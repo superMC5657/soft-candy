@@ -8,7 +8,8 @@
 | 脚本 | 用途 | 前置条件 |
 |---|---|---|
 | [dev.ps1](dev.ps1) | 本地开发环境一键启停 | Docker（PostgreSQL 容器） |
-| [ci-check.ps1](ci-check.ps1) | 本地 CI：`go vet` + `go test` + 前端构建 | 无（自动设 GOCACHE） |
+| [ci-check.ps1](ci-check.ps1) | 本地 CI：`go vet` + `go test` + 前端构建 + 文档一致性检查 | 无（自动设 GOCACHE） |
+| [check-docs.ps1](check-docs.ps1) | 文档↔代码一致性检查（令牌色值、默认设备数口径、api.md 路径、README 索引链接） | 无 |
 | [e2e-admin.ps1](e2e-admin.ps1) | 管理端 API 全流程 e2e 验证 | dev 后端运行中（`:8080`）；调用 [totcp](totcp/) |
 | [smoke-public.ps1](smoke-public.ps1) | 前台路由 + 公开 API 冒烟 | 运行中的服务（默认 `:8080`，`-BaseUrl` 可指向线上） |
 | [mailtest/](mailtest/) | SMTP 实测：发一封测试邮件验证送达 | `.env` 配好 `MAIL_PROVIDER=smtp` + `SMTP_*` |
@@ -25,9 +26,23 @@
 
 ### ci-check.ps1 — 提交前本地 CI
 
-依次执行 `go vet ./...` → `go test ./...` → `web` 前端 `npm run build`，
-任何一步失败即中止。提交 / 推送前跑一遍，与 CI 检查口径一致。
+依次执行 `go vet ./...` → `go test ./...` → `web` 前端 `npm run build` →
+[check-docs.ps1](check-docs.ps1) 文档一致性检查，任何一步失败即中止。
+提交 / 推送前跑一遍，与 CI 检查口径一致。
 注意：PG 集成测试默认跳过（由 `SC_TEST_DATABASE_URL` 门控，见根 README「测试」）。
+
+### check-docs.ps1 — 文档一致性检查
+
+grep 级防漂移检查，只扫活文档（`docs/changelog.md` 与 `.scratch/` 属历史记录，不参与）：
+
+1. `frontend-design.md` 的 `--accent` 色值与 `web/src/styles/global.css` 实际令牌一致；
+2. `sql/schema.sql` 的 `apps.activation_limit DEFAULT 3` 与活文档「默认 3 台」口径一致，
+   活文档不得再现「默认 2 台 / 2 台设备」；
+3. `docs/api.md` 记载的管理端路径（max-devices / sync-max-devices / analytics 等）
+   在 `internal/api` 路由中真实存在；
+4. 根 README「文档索引」里的链接全部可解析。
+
+改动设计令牌、设备数默认值、管理端路由或文档结构后，由此脚本兜底防漏同步。
 
 ### e2e-admin.ps1 — 管理端全流程 e2e
 
