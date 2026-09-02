@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { listApps, createApp, updateApp, uploadImage, deleteApp, generateAnalyticsToken } from '../../api/admin'
+import { listApps, createApp, updateApp, uploadImage, deleteApp, generateAnalyticsToken, syncCdkMaxDevices } from '../../api/admin'
 
 const apps = ref([])
 const notice = ref('')
@@ -98,6 +98,26 @@ const pickCover = (e) => uploadAsset(e, (url) => (form.coverImageUrl = url), '�
 
 const pickFeatureImage = (i, e) =>
   uploadAsset(e, (url) => (form.features[i].imageUrl = url), '配图上传失败', (v) => (featureUploading.value = v ? i : -1))
+
+// 批量将本产品全部未作废激活码的设备数同步为表单当前值（显式操作，非自动联动）
+const syncingLimit = ref(false)
+async function doSyncLimit() {
+  const max = Number(form.activationLimit)
+  if (!Number.isInteger(max) || max < 1 || max > 100) {
+    show('设备数应为 1-100 的整数', 'err')
+    return
+  }
+  if (!window.confirm(`确定将「${form.name}」下全部未作废激活码的可用设备数同步为 ${max} 台？此操作影响所有已发激活码。`)) return
+  syncingLimit.value = true
+  try {
+    const data = await syncCdkMaxDevices(form.slug, max)
+    show(`已同步 ${data.updated} 张激活码为 ${data.maxDevices} 台设备`)
+  } catch (e) {
+    show(e.message ?? '同步失败', 'err')
+  } finally {
+    syncingLimit.value = false
+  }
+}
 
 async function submit() {
   formError.value = ''
@@ -295,10 +315,21 @@ onMounted(load)
           <input v-model="form.onSale" type="checkbox" />
           <span>立即上架</span>
         </label>
-        <label>
-          <span>单个激活码可用次数</span>
-          <input v-model.number="form.activationLimit" type="number" min="1" max="100" required />
-        </label>
+        <div class="limit-row">
+          <label>
+            <span>单个激活码可用次数</span>
+            <input v-model.number="form.activationLimit" type="number" min="1" max="100" required />
+          </label>
+          <button
+            v-if="!isCreate"
+            type="button"
+            class="btn btn-sync"
+            :disabled="syncingLimit"
+            @click="doSyncLimit"
+          >
+            {{ syncingLimit ? '同步中…' : '全局同步' }}
+          </button>
+        </div>
       </div>
       <label class="full">
         <span>一句话标语</span>
@@ -516,8 +547,22 @@ tr:last-child td {
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
+}
+
+@media (max-width: 720px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .limit-row {
+    grid-template-columns: 1fr;
+  }
+
+  .limit-row .btn-sync {
+    grid-column: 1;
+  }
 }
 
 label {
@@ -559,6 +604,15 @@ textarea:focus {
   gap: 8px;
   font-size: 14px;
   padding-top: 22px;
+}
+
+/* 全局 input 的 padding 会把勾选图形从列左缘顶进一截，收敛为紧凑原生勾选框 */
+.check input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
 }
 
 .features-block {
@@ -668,10 +722,6 @@ textarea:focus {
   border: 1px solid #e8e8ed;
 }
 
-.link-btn.as-btn {
-  cursor: pointer;
-}
-
 .link-btn.as-btn.disabled {
   opacity: 0.6;
   pointer-events: none;
@@ -682,6 +732,38 @@ textarea:focus {
   cursor: pointer;
   color: var(--accent);
   font-size: 14px;
+}
+
+.limit-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  align-items: end;
+}
+
+.limit-row .btn-sync {
+  grid-column: 2;
+  justify-self: start;
+}
+
+/* Apple 风格橙：全局运营动作，与主操作蓝区分 */
+.btn-sync {
+  height: 40px;
+  padding: 0 20px;
+  font-size: 14px;
+  background: #ff9500;
+  color: #fff;
+}
+
+.btn-sync:hover {
+  background: #e68600;
+  transform: translateY(-1px);
+}
+
+.btn-sync:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .link-btn:hover {
