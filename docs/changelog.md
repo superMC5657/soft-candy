@@ -980,3 +980,24 @@ frontend-design / llm-next-backlog / .scratch）做一次对照代码的通读�
   api.md 路径存在性 / README 索引链接，只扫活文档），接入 `ci-check.ps1`；
   `AGENTS.md` Notes 补过程文档分工与检查约定；
 - **验证**：`pwsh scripts/ci-check.ps1` 全绿（vet / test / build / docs）。
+
+### 2.62 ✅ Review 合同与一致性修复（2026-09-03）
+
+- **空库启动**：`cdks.max_devices` 的 `ALTER TABLE ... SET DEFAULT 3` 移到
+  `CREATE TABLE IF NOT EXISTS cdks` 之后；Postgres 空库按文件顺序执行 schema 时
+  不再先访问不存在的 `cdks` 表。
+- **种子口径**：`PostgresStore.seedIfEmpty` 显式写入 `SeedApps.ActivationLimit`，
+  新 PG 库种子产品与 Memory 保持 `2`，不再依赖列 DEFAULT `3`；产品级新建默认值
+  仍为 `3`。
+- **批量同步请求契约**：`POST /admin/apps/:slug/cdks/sync-max-devices` 区分空 body
+  与解析失败——空 body 继续使用产品当前 `activationLimit`；非法 JSON 或字段类型
+  错误返回 `422 INVALID_REQUEST`，不执行批量 UPDATE。
+- **OS 归一化口径**：Go 与 PostgreSQL 正则移除语义不同的 `\b` / `\y`，改用显式
+  ASCII 边界和显式 ASCII 空白/数字类；`统信UOS`、`麒麟Kylin`、`中文Windows` 等混合
+  文本在双实现下归类一致，`统信UOSer` 仍不误判。
+- **验证**：`go test ./...` 全绿（Memory 归一化 + 批量同步空 body/非法 body）。
+  Postgres 集成测试已新增空库种子断言与 `统信UOS` / `麒麟Kylin` 聚合断言。
+  2.62 补记（2026-09-03）：Docker 环境恢复后，`docker compose --env-file .env.dev up -d postgres`
+  启动 PG 16，设置 `SC_TEST_DATABASE_URL` 实际执行 PG 集成测试——`internal/store`
+  31 例全过、无跳过（含 `TestPGSeedAppsActivationLimit` 与 `TestPGTrackingEvents`
+  的 OS 聚合断言），全仓 `go test ./...` 回归全绿，无代码改动。

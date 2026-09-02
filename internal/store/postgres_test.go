@@ -32,6 +32,23 @@ var (
 	pgSeq atomic.Int64 // 每个用例生成唯一的订单号 / 激活码后缀
 )
 
+// TestPGSeedAppsActivationLimit 保证空库种子显式使用 SeedApps 的设备数，
+// 不依赖 schema DEFAULT，避免 Memory 与 Postgres 的初始数据口径漂移。
+func TestPGSeedAppsActivationLimit(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+	for _, seed := range SeedApps {
+		got, err := s.GetAppBySlug(ctx, seed.Slug)
+		if err != nil {
+			t.Fatalf("GetAppBySlug(%s): %v", seed.Slug, err)
+		}
+		if got.ActivationLimit != seed.ActivationLimit {
+			t.Errorf("PG seed %s ActivationLimit = %d, want %d",
+				seed.Slug, got.ActivationLimit, seed.ActivationLimit)
+		}
+	}
+}
+
 func pg(t *testing.T) *PostgresStore {
 	t.Helper()
 	if os.Getenv("SC_TEST_DATABASE_URL") == "" {
@@ -541,6 +558,8 @@ func TestPGTrackingEvents(t *testing.T) {
 		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-2 * time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":3,"formats":{"jpg":3}}`)},
 		{AppID: app.ID, EventType: "session", DeviceID: "dev-a", LicenseStatus: "pro", Version: "0.5.0", OS: "Windows", Arch: "x86_64", EventAt: now.Add(-time.Hour), ReceivedAt: now, Payload: []byte(`{"imagesViewed":5,"formats":{"jpg":5,"png":1}}`)},
 		{AppID: app.ID, EventType: "session", DeviceID: "dev-b", LicenseStatus: "free", Version: "0.4.1", OS: "Windows", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{"imagesViewed":1,"formats":{"jpg":1}}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-d", LicenseStatus: "free", Version: "0.5.0", OS: "统信UOS", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
+		{AppID: app.ID, EventType: "session", DeviceID: "dev-e", LicenseStatus: "free", Version: "0.5.0", OS: "麒麟Kylin", Arch: "x86_64", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
 		{AppID: other.ID, EventType: "session", DeviceID: "dev-c", LicenseStatus: "free", Version: "0.2.0", OS: "macOS", Arch: "arm64", EventAt: now, ReceivedAt: now, Payload: []byte(`{}`)},
 	}
 	for i := range evs {
@@ -554,45 +573,54 @@ func TestPGTrackingEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TrackingSummary(all): %v", err)
 	}
-	if sum.Totals.Sessions != 4 {
-		t.Errorf("Sessions = %d, want 4", sum.Totals.Sessions)
+	if sum.Totals.Sessions != 6 {
+		t.Errorf("Sessions = %d, want 6", sum.Totals.Sessions)
 	}
-	if sum.Totals.ActiveDevices != 3 {
-		t.Errorf("ActiveDevices = %d, want 3", sum.Totals.ActiveDevices)
+	if sum.Totals.ActiveDevices != 5 {
+		t.Errorf("ActiveDevices = %d, want 5", sum.Totals.ActiveDevices)
 	}
-	if sum.Totals.PaidSessions != 2 || sum.Totals.FreeSessions != 2 {
-		t.Errorf("Paid/Free = %d/%d, want 2/2", sum.Totals.PaidSessions, sum.Totals.FreeSessions)
+	if sum.Totals.PaidSessions != 2 || sum.Totals.FreeSessions != 4 {
+		t.Errorf("Paid/Free = %d/%d, want 2/4", sum.Totals.PaidSessions, sum.Totals.FreeSessions)
 	}
 	if len(sum.Daily) != 14 {
 		t.Errorf("Daily 长度 = %d, want 14（零值日期应补齐）", len(sum.Daily))
 	}
-	if sum.Daily[len(sum.Daily)-1].Sessions != 4 {
-		t.Errorf("今日会话数 = %d, want 4", sum.Daily[len(sum.Daily)-1].Sessions)
+	if sum.Daily[len(sum.Daily)-1].Sessions != 6 {
+		t.Errorf("今日会话数 = %d, want 6", sum.Daily[len(sum.Daily)-1].Sessions)
 	}
 	if len(sum.ByVersion) != 3 {
 		t.Errorf("ByVersion 长度 = %d, want 3", len(sum.ByVersion))
 	}
-	if len(sum.ByOS) != 2 {
-		t.Errorf("ByOS 长度 = %d, want 2: %+v", len(sum.ByOS), sum.ByOS)
+	if len(sum.ByOS) != 3 {
+		t.Errorf("ByOS 长度 = %d, want 3: %+v", len(sum.ByOS), sum.ByOS)
 	} else {
 		if sum.ByOS[0].Key != "Windows" || sum.ByOS[0].Count != 3 {
 			t.Errorf("ByOS[0] = %+v, want Windows=3", sum.ByOS[0])
 		}
-		if sum.ByOS[1].Key != "Apple" || sum.ByOS[1].Count != 1 {
-			t.Errorf("ByOS[1] = %+v, want Apple=1", sum.ByOS[1])
+		if sum.ByOS[1].Key != "Linux" || sum.ByOS[1].Count != 2 {
+			t.Errorf("ByOS[1] = %+v, want Linux=2", sum.ByOS[1])
+		}
+		if sum.ByOS[2].Key != "Apple" || sum.ByOS[2].Count != 1 {
+			t.Errorf("ByOS[2] = %+v, want Apple=1", sum.ByOS[2])
 		}
 	}
 
-	// 按应用过滤：sujiya 3 条
+	// 按应用过滤：sujiya 5 条，Windows 3 条 + 中英文混合 Linux 2 条
 	only, err := s.TrackingSummary(ctx, "sujiya", 14)
 	if err != nil {
 		t.Fatalf("TrackingSummary(sujiya): %v", err)
 	}
-	if only.Totals.Sessions != 3 || only.Totals.ActiveDevices != 2 {
-		t.Errorf("sujiya Sessions/Devices = %d/%d, want 3/2", only.Totals.Sessions, only.Totals.ActiveDevices)
+	if only.Totals.Sessions != 5 || only.Totals.ActiveDevices != 4 {
+		t.Errorf("sujiya Sessions/Devices = %d/%d, want 5/4", only.Totals.Sessions, only.Totals.ActiveDevices)
 	}
-	if len(only.ByOS) != 1 || only.ByOS[0].Key != "Windows" || only.ByOS[0].Count != 3 {
-		t.Errorf("sujiya ByOS = %+v, want Windows=3", only.ByOS)
+	if len(only.ByOS) != 2 {
+		t.Fatalf("sujiya ByOS 长度 = %d, want 2: %+v", len(only.ByOS), only.ByOS)
+	}
+	if only.ByOS[0].Key != "Windows" || only.ByOS[0].Count != 3 {
+		t.Errorf("sujiya ByOS[0] = %+v, want Windows=3", only.ByOS[0])
+	}
+	if only.ByOS[1].Key != "Linux" || only.ByOS[1].Count != 2 {
+		t.Errorf("sujiya ByOS[1] = %+v, want Linux=2", only.ByOS[1])
 	}
 
 	// 不存在的应用返回 ErrNotFound
@@ -608,8 +636,8 @@ func TestPGTrackingEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TrackingSummary(after delete): %v", err)
 	}
-	if after.Totals.Sessions != 3 {
-		t.Errorf("删除产品后 Sessions = %d, want 3（埋点应随产品级联清理）", after.Totals.Sessions)
+	if after.Totals.Sessions != 5 {
+		t.Errorf("删除产品后 Sessions = %d, want 5（埋点应随产品级联清理）", after.Totals.Sessions)
 	}
 }
 

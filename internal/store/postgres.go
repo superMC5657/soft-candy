@@ -47,10 +47,10 @@ func (s *PostgresStore) seedIfEmpty(ctx context.Context) error {
 	for _, app := range SeedApps {
 		var appID int64
 		err := s.pool.QueryRow(ctx,
-			`INSERT INTO apps (slug, name, category, tagline, description, price, accent)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+			`INSERT INTO apps (slug, name, category, tagline, description, price, accent, activation_limit)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
 			app.Slug, app.Name, app.Category, app.Tagline, app.Description,
-			app.Price, app.Accent,
+			app.Price, app.Accent, app.ActivationLimit,
 		).Scan(&appID)
 		if err != nil {
 			return err
@@ -986,11 +986,11 @@ func (s *PostgresStore) TrackingSummary(ctx context.Context, appSlug string, day
 	osRows, err := s.pool.Query(ctx, `
 		SELECT
 			CASE
-				WHEN te.os ~* '\y(ios|ipados|iphone|ipad)' THEN 'IOS'
-				WHEN te.os ~* '\yandroid' THEN 'Android'
-				WHEN te.os ~* '\y(macos|darwin|apple|osx|macintosh)\y|\yos[\s\-_]?x\y|\ymac[\s\-_/]?os|\ymac\y' THEN 'Apple'
-				WHEN te.os ~* '\y(windows|win32|win64|win10|win11|win7|win8|win)\y|\ywin[\s\-_]?(32|64|\d+|x86|x64|arm64)' THEN 'Windows'
-				WHEN te.os ~* 'linux|\y(ubuntu|debian|fedora|arch|centos|redhat|rhel|mint|gentoo|suse|opensuse|manjaro|alpine|deepin|kylin|uos|openeuler|rocky|alma|kali|nixos)\y' THEN 'Linux'
+				WHEN te.os ~* '(^|[^A-Za-z0-9])(ios|ipados|iphone|ipad)' THEN 'IOS'
+				WHEN te.os ~* '(^|[^A-Za-z0-9])android' THEN 'Android'
+				WHEN te.os ~* '(^|[^A-Za-z0-9])(macos|darwin|apple|osx|macintosh)([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])os[ \t\n\f\r\-_]?x([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])mac[ \t\n\f\r\-_/]?os|(^|[^A-Za-z0-9])mac([^A-Za-z0-9]|$)' THEN 'Apple'
+				WHEN te.os ~* '(^|[^A-Za-z0-9])(windows|win32|win64|win10|win11|win7|win8|win)([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])win[ \t\n\f\r\-_]?(32|64|[0-9]+|x86|x64|arm64)' THEN 'Windows'
+				WHEN te.os ~* 'linux|(^|[^A-Za-z0-9])(ubuntu|debian|fedora|arch|centos|redhat|rhel|mint|gentoo|suse|opensuse|manjaro|alpine|deepin|kylin|uos|openeuler|rocky|alma|kali|nixos)([^A-Za-z0-9]|$)' THEN 'Linux'
 				ELSE 'Other'
 			END AS k,
 			COUNT(*)

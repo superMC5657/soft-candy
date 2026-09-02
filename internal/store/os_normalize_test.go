@@ -22,6 +22,7 @@ func TestNormalizeOS(t *testing.T) {
 		{"win-x64", "Windows"},
 		{"win_x64", "Windows"},
 		{"Microsoft Windows 11 Home", "Windows"},
+		{"中文Windows", "Windows"},
 
 		// Linux
 		{"Linux 6.8.0-generic", "Linux"},
@@ -39,6 +40,9 @@ func TestNormalizeOS(t *testing.T) {
 		{"AlmaLinux 9", "Linux"},
 		{"Kali GNU/Linux", "Linux"},
 		{"NixOS 23.11", "Linux"},
+		{"统信UOS", "Linux"},
+		{"麒麟Kylin", "Linux"},
+		{"统信UOSer", "Other"},
 
 		// Apple (macOS / Darwin)
 		{"macOS 14.5 Sonoma", "Apple"},

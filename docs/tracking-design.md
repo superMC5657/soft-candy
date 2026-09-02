@@ -267,7 +267,7 @@ EventSink（main 注入）→ store.RecordTrackingEvent → tracking_events 表
   前端显示 "—"；零 cohort 日期行返回空 `retention`，各留存列同样显示 "—"；
   空 device_id 的事件不参与 cohort（与活跃设备口径一致）。
 - **看板契约与窗口**：API 返回 camelCase JSON（`appSlug` / `days` / `totals` / `daily` /
-  `byLicense` / `byVersion` / `byOS`，数组元素为 `date`+`sessions` 或 `key`+`count`；`byOS` 通过正则归一化为 Windows/Linux/Apple/Android/IOS/Other）；
+  `byLicense` / `byVersion` / `byOS`，数组元素为 `date`+`sessions` 或 `key`+`count`；`byOS` 通过正则归一化为 Windows/Linux/Apple/Android/IOS/Other，Memory 与 PostgreSQL 均使用显式 ASCII 词边界）；
   概览、趋势与分组统一从北京时间自然日窗口（今天零点往前 `days-1` 天）起算，避免滚动窗口口径不一致。
   **时间口径（2026-08-31 起）**：全项目统一北京时间 `Asia/Shanghai`——Go 进程在 main.go 固定
   `time.Local`（内嵌 tzdata，不随宿主机漂移），postgres 容器设置 `TZ=Asia/Shanghai`（生产系统

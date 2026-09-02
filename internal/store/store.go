@@ -196,11 +196,13 @@ type TrackingSummary struct {
 }
 
 var (
-	reIOS     = regexp.MustCompile(`(?i)\b(ios|ipados|iphone|ipad)`)
-	reAndroid = regexp.MustCompile(`(?i)\bandroid`)
-	reApple   = regexp.MustCompile(`(?i)\b(macos|darwin|apple|osx|macintosh)\b|\bos[\s\-_]?x\b|\bmac[\s\-_/]?os|\bmac\b`)
-	reWindows = regexp.MustCompile(`(?i)\b(windows|win32|win64|win10|win11|win7|win8|win)\b|\bwin[\s\-_]?(32|64|\d+|x86|x64|arm64)`)
-	reLinux   = regexp.MustCompile(`(?i)linux|\b(ubuntu|debian|fedora|arch|centos|redhat|rhel|mint|gentoo|suse|opensuse|manjaro|alpine|deepin|kylin|uos|openeuler|rocky|alma|kali|nixos)\b`)
+	// RE2 的 \b 与 PostgreSQL 的 \y 对非 ASCII 词字符判定不同，改用显式
+	// ASCII 边界，让 Memory 与 PostgreSQL 聚合保持同一语义。
+	reIOS     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9])(ios|ipados|iphone|ipad)`)
+	reAndroid = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9])android`)
+	reApple   = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9])(macos|darwin|apple|osx|macintosh)([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])os[ \t\n\f\r\-_]?x([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])mac[ \t\n\f\r\-_/]?os|(^|[^A-Za-z0-9])mac([^A-Za-z0-9]|$)`)
+	reWindows = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9])(windows|win32|win64|win10|win11|win7|win8|win)([^A-Za-z0-9]|$)|(^|[^A-Za-z0-9])win[ \t\n\f\r\-_]?(32|64|[0-9]+|x86|x64|arm64)`)
+	reLinux   = regexp.MustCompile(`(?i)linux|(^|[^A-Za-z0-9])(ubuntu|debian|fedora|arch|centos|redhat|rhel|mint|gentoo|suse|opensuse|manjaro|alpine|deepin|kylin|uos|openeuler|rocky|alma|kali|nixos)([^A-Za-z0-9]|$)`)
 )
 
 // NormalizeOS 将客户端上报的具体操作系统描述归一化为各大系统分类：

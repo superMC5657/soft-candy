@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -250,14 +251,29 @@ func TestAdminCDKMaxDevices(t *testing.T) {
 	if err := st.CreateCDK(ctx, order2.ID, order2.AppID, "CDK-ORDMDLMT00000002", "pro", 2); err != nil {
 		t.Fatal(err)
 	}
+
+	// 非法请求体不应被当作 body 缺省，也不能静默执行批量同步。
+	invalidReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/apps/sujiya/cdks/sync-max-devices",
+		strings.NewReader(`{"maxDevices":"4"}`))
+	invalidReq.Header.Set("Authorization", "Bearer "+token)
+	invalidReq.Header.Set("Content-Type", "application/json")
+	invalidRes := httptest.NewRecorder()
+	router.ServeHTTP(invalidRes, invalidReq)
+	if invalidRes.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("非法批量同步请求 status = %d, want 422 body=%s", invalidRes.Code, invalidRes.Body.String())
+	}
+	if cdk2, err := st.GetCDKByCode(ctx, "CDK-ORDMDLMT00000002"); err != nil || cdk2.MaxUses != 2 {
+		t.Errorf("非法请求后 MaxUses = %+v/%v, want 2/nil", cdk2, err)
+	}
+
 	res = do(http.MethodPost, "/api/v1/admin/apps/sujiya/cdks/sync-max-devices",
 		map[string]int{"maxDevices": 4})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("批量同步 status = %d, want 200", res.StatusCode)
 	}
 	var out struct {
-		Updated   int64 `json:"updated"`
-		MaxDevices int  `json:"maxDevices"`
+		Updated    int64 `json:"updated"`
+		MaxDevices int   `json:"maxDevices"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
 		t.Fatal(err)
@@ -271,5 +287,29 @@ func TestAdminCDKMaxDevices(t *testing.T) {
 	}
 	if cdk2.MaxUses != 4 {
 		t.Errorf("批量同步后 MaxUses = %d, want 4", cdk2.MaxUses)
+	}
+
+	// 空 body 仍沿用产品当前 activationLimit。
+	emptyReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/apps/sujiya/cdks/sync-max-devices", nil)
+	emptyReq.Header.Set("Authorization", "Bearer "+token)
+	emptyReq.Header.Set("Content-Type", "application/json")
+	emptyRes := httptest.NewRecorder()
+	router.ServeHTTP(emptyRes, emptyReq)
+	if emptyRes.Code != http.StatusOK {
+		t.Fatalf("空 body 批量同步 status = %d, want 200 body=%s", emptyRes.Code, emptyRes.Body.String())
+	}
+	out.MaxDevices = 0
+	if err := json.NewDecoder(emptyRes.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.MaxDevices != 2 {
+		t.Errorf("空 body 同步 maxDevices = %d, want 产品种子值 2", out.MaxDevices)
+	}
+	cdk2, err = st.GetCDKByCode(ctx, "CDK-ORDMDLMT00000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cdk2.MaxUses != 2 {
+		t.Errorf("空 body 同步后 MaxUses = %d, want 2", cdk2.MaxUses)
 	}
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -389,7 +390,11 @@ func (s *Server) adminUpdateCDKMaxDevices(c *gin.Context) {
 func (s *Server) adminSyncCDKMaxDevices(c *gin.Context) {
 	slug := c.Param("slug")
 	var req adminCDKLimitReq
-	_ = c.ShouldBindJSON(&req) // body 可选
+	// 只有空 body 视为未传 maxDevices；JSON 解析失败或字段类型错误必须拒绝。
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
 
 	ctx := c.Request.Context()
 	app, err := s.Store.GetAppBySlug(ctx, slug)

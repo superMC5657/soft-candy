@@ -62,9 +62,6 @@ CREATE TABLE IF NOT EXISTS orders (
 -- 迁移：订单等级改由下单请求指定（2026-08-27）。存量订单均产生于
 -- default_license_level='pro' 时期（唯一等级来源），回填 'pro' 保持可结算。
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 0;
--- 迁移：cdks.max_devices 列默认与产品默认设备数对齐（2026-09-02，2.52 口径）。
--- 发卡时始终显式传快照值，SET DEFAULT 仅为兜底，存量行不受影响。
-ALTER TABLE cdks ALTER COLUMN max_devices SET DEFAULT 3;
 -- 迁移：下单时快照产品级 activation_limit（2026-09-02），堵住"下单→发卡"窗口内
 -- 产品限额被修改导致卡与购买页展示不一致；0=存量单无快照，发卡回退产品级实时值。
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS license_level TEXT NOT NULL DEFAULT '';
@@ -85,6 +82,10 @@ CREATE TABLE IF NOT EXISTS cdks (
 );
 
 ALTER TABLE cdks ADD COLUMN IF NOT EXISTS license_level TEXT NOT NULL DEFAULT 'pro';
+-- 迁移：cdks.max_devices 列默认与产品默认设备数对齐（2026-09-02，2.52 口径）。
+-- 发卡时始终显式传快照值，SET DEFAULT 仅为兜底，存量行不受影响。
+-- 必须放在 CREATE TABLE cdks 之后，否则空库按顺序执行整份 schema 会先报表不存在。
+ALTER TABLE cdks ALTER COLUMN max_devices SET DEFAULT 3;
 -- 激活码黑名单信息：revoked_at 拉黑时间，revoke_reason 拉黑原因（refund=退款 / replace=补发换码）
 ALTER TABLE cdks ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
 ALTER TABLE cdks ADD COLUMN IF NOT EXISTS revoke_reason TEXT;
