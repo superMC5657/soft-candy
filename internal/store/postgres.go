@@ -144,9 +144,9 @@ func (s *PostgresStore) queryApps(ctx context.Context, where string, args ...any
 
 func (s *PostgresStore) CreateOrder(ctx context.Context, o *Order) error {
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO orders (order_no, app_id, email, price, status, license_level)
-		 VALUES ($1, $2, $3, $4, 'pending', $5) RETURNING id, created_at`,
-		o.OrderNo, o.AppID, o.Email, o.Price, o.LicenseLevel,
+		`INSERT INTO orders (order_no, app_id, email, price, status, license_level, activation_limit)
+		 VALUES ($1, $2, $3, $4, 'pending', $5, $6) RETURNING id, created_at`,
+		o.OrderNo, o.AppID, o.Email, o.Price, o.LicenseLevel, o.ActivationLimit,
 	).Scan(&o.ID, &o.CreatedAt)
 	return err
 }
@@ -155,7 +155,7 @@ func (s *PostgresStore) GetOrderByNo(ctx context.Context, orderNo string) (*Orde
 	var o Order
 	err := s.pool.QueryRow(ctx,
 		`SELECT o.id, o.order_no, o.app_id, a.slug, a.name, o.email, o.price, o.status, o.created_at, o.paid_at,
-		        COALESCE(c.code, ''), COALESCE(c.max_devices, a.activation_limit),
+		        COALESCE(c.code, ''), COALESCE(c.max_devices, NULLIF(o.activation_limit, 0), a.activation_limit),
 		        COALESCE(c.license_level, o.license_level)
 		 FROM orders o
 		 JOIN apps a ON a.id = o.app_id
@@ -384,7 +384,7 @@ func (s *PostgresStore) ListOrders(ctx context.Context, f OrderFilter) ([]Order,
 
 	rows, err := s.pool.Query(ctx, `
 		SELECT o.id, o.order_no, o.app_id, a.slug, a.name, o.email, o.price, o.status, o.created_at, o.paid_at,
-		       COALESCE(c.code, ''), COALESCE(c.max_devices, a.activation_limit),
+		       COALESCE(c.code, ''), COALESCE(c.max_devices, NULLIF(o.activation_limit, 0), a.activation_limit),
 		       COALESCE(c.license_level, o.license_level)
 		FROM orders o
 		JOIN apps a ON a.id = o.app_id
@@ -753,6 +753,42 @@ func (s *PostgresStore) UnbindActivation(ctx context.Context, id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// UpdateCDKMaxDevices 调整单张激活码的可用设备数；已拉黑卡拒绝（ErrRevoked），
+// 不存在的卡返回 ErrNotFound。
+func (s *PostgresStore) UpdateCDKMaxDevices(ctx context.Context, cdkID int64, maxDevices int) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE cdks SET max_devices = $1 WHERE id = $2 AND revoked = FALSE`, maxDevices, cdkID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		var revoked bool
+		if err := s.pool.QueryRow(ctx,
+			`SELECT revoked FROM cdks WHERE id = $1`, cdkID).Scan(&revoked); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if revoked {
+			return ErrRevoked
+		}
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SyncCDKMaxDevicesByApp 将产品下所有未拉黑激活码的 max_devices 批量同步为 maxDevices，
+// 返回受影响卡数。显式运营操作：存量卡的快照语义由管理员主动发起同步才会覆盖。
+func (s *PostgresStore) SyncCDKMaxDevicesByApp(ctx context.Context, appID int64, maxDevices int) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE cdks SET max_devices = $1 WHERE app_id = $2 AND revoked = FALSE`, maxDevices, appID)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (s *PostgresStore) UnbindDevice(ctx context.Context, cdkID int64, deviceID string) error {

@@ -475,6 +475,37 @@ func (s *MemoryStore) CreateCDK(_ context.Context, orderID, appID int64, code, l
 	return nil
 }
 
+// UpdateCDKMaxDevices 调整单张激活码的可用设备数；已拉黑卡拒绝（ErrRevoked），
+// 不存在的卡返回 ErrNotFound。
+func (s *MemoryStore) UpdateCDKMaxDevices(_ context.Context, cdkID int64, maxDevices int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.cdkByOrder[cdkID]
+	if !ok {
+		return ErrNotFound
+	}
+	if rec.Revoked {
+		return ErrRevoked
+	}
+	rec.MaxUses = maxDevices
+	return nil
+}
+
+// SyncCDKMaxDevicesByApp 将产品下所有未拉黑激活码的 max_devices 批量同步为 maxDevices，
+// 返回受影响卡数。
+func (s *MemoryStore) SyncCDKMaxDevicesByApp(_ context.Context, appID int64, maxDevices int) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int64
+	for _, rec := range s.cdkByOrder {
+		if rec.AppID == appID && !rec.Revoked {
+			rec.MaxUses = maxDevices
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (s *MemoryStore) GetCDKByCode(_ context.Context, code string) (*CDK, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

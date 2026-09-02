@@ -323,6 +323,11 @@ type Store interface {
 	// RevokeCDKsByOrder 作废订单下所有激活码并记录原因，同时解绑其全部设备绑定
 	// （共识第 6 节退款串联；replace 补发换码时旧码绑定一并清退）。
 	RevokeCDKsByOrder(ctx context.Context, orderID int64, reason RevokeReason) error
+	// UpdateCDKMaxDevices 调整单张激活码的可用设备数（管理端运营操作，已拉黑卡拒绝）。
+	UpdateCDKMaxDevices(ctx context.Context, cdkID int64, maxDevices int) error
+	// SyncCDKMaxDevicesByApp 将产品下所有未拉黑激活码的 max_devices 批量同步为
+	// maxDevices（显式运营操作，非自动联动），返回受影响卡数。
+	SyncCDKMaxDevicesByApp(ctx context.Context, appID int64, maxDevices int) (int64, error)
 	MarkOrderRefunded(ctx context.Context, orderNo string) error
 
 	// 版本分发（共识第 4 节）

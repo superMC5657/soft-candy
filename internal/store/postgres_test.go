@@ -757,3 +757,79 @@ func TestPGTrackingRetention(t *testing.T) {
 		t.Errorf("不存在 app err = %v, want ErrNotFound", err)
 	}
 }
+
+// 下单快照（orders.activation_limit）读路径优先级：卡值 > 下单快照 > 产品级实时值。
+// 快照堵住"下单→发卡"窗口内产品限额被修改导致卡与购买页展示不一致。
+func TestPGOrderActivationLimitSnapshot(t *testing.T) {
+	s := pg(t)
+	ctx := context.Background()
+
+	app, err := s.GetAppBySlug(ctx, "sujiya")
+	if err != nil {
+		t.Fatalf("获取种子应用失败: %v", err)
+	}
+	seq := pgSeqNo()
+
+	newOrder := func() *Order {
+		o := &Order{
+			OrderNo:         fmt.Sprintf("PGTEST%012d", seq),
+			AppID:           app.ID,
+			Email:           fmt.Sprintf("buyer%d@example.com", seq),
+			Price:           app.Price,
+			ActivationLimit: 5, // 模拟下单时产品限额为 5
+		}
+		if err := s.CreateOrder(ctx, o); err != nil {
+			t.Fatalf("CreateOrder: %v", err)
+		}
+		if err := s.MarkOrderPaid(ctx, o.OrderNo); err != nil {
+			t.Fatalf("MarkOrderPaid: %v", err)
+		}
+		return o
+	}
+
+	// 场景 1：无卡 + 有快照 → 读回快照值（发卡用快照，与购买页展示一致）
+	seq++
+	o1 := newOrder()
+	got, err := s.GetOrderByNo(ctx, o1.OrderNo)
+	if err != nil {
+		t.Fatalf("GetOrderByNo: %v", err)
+	}
+	if got.ActivationLimit != 5 {
+		t.Errorf("无卡有快照订单 ActivationLimit = %d, want 5（下单快照）", got.ActivationLimit)
+	}
+
+	// 场景 2：卡值优先于快照（补发继承管理员调整过的旧卡值）
+	code := fmt.Sprintf("PGTS-%04d-CCCC-DDDD", seq)
+	if err := s.CreateCDK(ctx, o1.ID, app.ID, code, "pro", 3); err != nil {
+		t.Fatalf("CreateCDK: %v", err)
+	}
+	got, err = s.GetOrderByNo(ctx, o1.OrderNo)
+	if err != nil {
+		t.Fatalf("GetOrderByNo(有卡): %v", err)
+	}
+	if got.ActivationLimit != 3 {
+		t.Errorf("有卡订单 ActivationLimit = %d, want 3（卡值优先）", got.ActivationLimit)
+	}
+
+	// 场景 3：无快照（存量单，activation_limit=0）→ 回退产品级实时值
+	seq++
+	o2 := newOrder()
+	if _, err := s.pool.Exec(ctx, `UPDATE orders SET activation_limit = 0 WHERE order_no = $1`, o2.OrderNo); err != nil {
+		t.Fatalf("模拟存量单置零快照: %v", err)
+	}
+	app.ActivationLimit = 7
+	if err := s.UpdateApp(ctx, app); err != nil {
+		t.Fatalf("UpdateApp: %v", err)
+	}
+	t.Cleanup(func() { // 恢复产品限额，避免污染其他用例
+		app.ActivationLimit = 2
+		_ = s.UpdateApp(ctx, app)
+	})
+	got, err = s.GetOrderByNo(ctx, o2.OrderNo)
+	if err != nil {
+		t.Fatalf("GetOrderByNo(存量单): %v", err)
+	}
+	if got.ActivationLimit != 7 {
+		t.Errorf("存量单（无快照）ActivationLimit = %d, want 7（产品级实时值）", got.ActivationLimit)
+	}
+}

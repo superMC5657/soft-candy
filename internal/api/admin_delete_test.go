@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -176,5 +179,97 @@ func TestAdminDeleteOrder(t *testing.T) {
 	res = doAuthedJSON(t, router, http.MethodDelete, "/api/v1/admin/orders/ORDER-NOT-EXIST", token, nil)
 	if res.Code != http.StatusNotFound {
 		t.Fatalf("delete missing order status=%d body=%s", res.Code, res.Body.String())
+	}
+}
+
+// 激活码可用设备数运营操作：单卡调整（校验/审计/拒绝拉黑卡）+ 产品级批量同步。
+func TestAdminCDKMaxDevices(t *testing.T) {
+	st, router, token := newAdminDeleteFixture(t)
+	ctx := t.Context()
+
+	mustCreateOrder(t, st, "ORDMDLMT00000001", "paid")
+	order1, err := st.GetOrderByNo(ctx, "ORDMDLMT00000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateCDK(ctx, order1.ID, order1.AppID, "CDK-ORDMDLMT00000001", "pro", 2); err != nil {
+		t.Fatal(err)
+	}
+
+	do := func(method, path string, body any) *http.Response {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, path, bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Result()
+	}
+
+	// 单卡调整成功
+	res := do(http.MethodPut, "/api/v1/admin/apps/sujiya/cdks/CDK-ORDMDLMT00000001/max-devices",
+		map[string]int{"maxDevices": 5})
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("单卡调整 status = %d body=%s", res.StatusCode, b)
+	}
+	cdk, err := st.GetCDKByCode(ctx, "CDK-ORDMDLMT00000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cdk.MaxUses != 5 {
+		t.Errorf("单卡调整后 MaxUses = %d, want 5", cdk.MaxUses)
+	}
+
+	// 校验拒绝：0 与 101
+	if res = do(http.MethodPut, "/api/v1/admin/apps/sujiya/cdks/CDK-ORDMDLMT00000001/max-devices",
+		map[string]int{"maxDevices": 0}); res.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("maxDevices=0 status = %d, want 422", res.StatusCode)
+	}
+	if res = do(http.MethodPut, "/api/v1/admin/apps/sujiya/cdks/CDK-ORDMDLMT00000001/max-devices",
+		map[string]int{"maxDevices": 101}); res.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("maxDevices=101 status = %d, want 422", res.StatusCode)
+	}
+
+	// 拉黑卡拒绝调整
+	if err := st.RevokeCDKsByOrder(ctx, order1.ID, store.RevokeReasonRefund); err != nil {
+		t.Fatal(err)
+	}
+	if res = do(http.MethodPut, "/api/v1/admin/apps/sujiya/cdks/CDK-ORDMDLMT00000001/max-devices",
+		map[string]int{"maxDevices": 5}); res.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("已拉黑卡调整 status = %d, want 422", res.StatusCode)
+	}
+
+	// 批量同步：影响行数 + 值生效
+	mustCreateOrder(t, st, "ORDMDLMT00000002", "paid")
+	order2, err := st.GetOrderByNo(ctx, "ORDMDLMT00000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateCDK(ctx, order2.ID, order2.AppID, "CDK-ORDMDLMT00000002", "pro", 2); err != nil {
+		t.Fatal(err)
+	}
+	res = do(http.MethodPost, "/api/v1/admin/apps/sujiya/cdks/sync-max-devices",
+		map[string]int{"maxDevices": 4})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("批量同步 status = %d, want 200", res.StatusCode)
+	}
+	var out struct {
+		Updated   int64 `json:"updated"`
+		MaxDevices int  `json:"maxDevices"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Updated < 1 || out.MaxDevices != 4 {
+		t.Errorf("批量同步结果 = %+v, want updated>=1 maxDevices=4", out)
+	}
+	cdk2, err := st.GetCDKByCode(ctx, "CDK-ORDMDLMT00000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cdk2.MaxUses != 4 {
+		t.Errorf("批量同步后 MaxUses = %d, want 4", cdk2.MaxUses)
 	}
 }

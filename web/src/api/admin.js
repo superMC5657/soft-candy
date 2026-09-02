@@ -106,6 +106,11 @@ export const generateKeypair = () => request('POST', '/api/v1/admin/license-keyp
 export const listActivations = (slug, code) => request('GET', `/api/v1/admin/apps/${slug}/activations?code=${encodeURIComponent(code)}`)
 export const listRecentActivations = (slug, limit = 100) => request('GET', `/api/v1/admin/apps/${slug}/recent-activations?limit=${encodeURIComponent(limit)}`)
 export const unbindActivation = (slug, id) => request('POST', `/api/v1/admin/apps/${slug}/activations/${id}/unbind`)
+// 激活码可用设备数运营操作（显式发起，服务端 log 记审计）
+export const updateCdkMaxDevices = (slug, code, maxDevices) =>
+  request('PUT', `/api/v1/admin/apps/${slug}/cdks/${encodeURIComponent(code)}/max-devices`, { maxDevices })
+export const syncCdkMaxDevices = (slug, maxDevices) =>
+  request('POST', `/api/v1/admin/apps/${slug}/cdks/sync-max-devices`, { maxDevices })
 
 // 埋点看板
 export const getAnalyticsSummary = (app, days) =>

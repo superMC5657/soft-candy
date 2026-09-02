@@ -54,12 +54,16 @@ CREATE TABLE IF NOT EXISTS orders (
     price      NUMERIC(10, 2) NOT NULL,
     status     TEXT NOT NULL DEFAULT 'pending', -- pending | paid | expired | refunded
     license_level TEXT NOT NULL DEFAULT '', -- 授权等级，下单请求 level 指定（服务端校验存在且启用）
+    activation_limit INT NOT NULL DEFAULT 0, -- 下单时快照产品级 activation_limit，0=存量单无快照（发卡回退产品级实时值）
     paid_at    TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- 迁移：订单等级改由下单请求指定（2026-08-27）。存量订单均产生于
 -- default_license_level='pro' 时期（唯一等级来源），回填 'pro' 保持可结算。
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS activation_limit INT NOT NULL DEFAULT 0;
+-- 迁移：下单时快照产品级 activation_limit（2026-09-02），堵住"下单→发卡"窗口内
+-- 产品限额被修改导致卡与购买页展示不一致；0=存量单无快照，发卡回退产品级实时值。
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS license_level TEXT NOT NULL DEFAULT '';
 UPDATE orders SET license_level = 'pro' WHERE license_level = '';
 

@@ -58,6 +58,10 @@ func (s *Server) RegisterAdmin(r *gin.Engine) {
 			authed.GET("/apps/:slug/activations", s.adminListActivations)
 			authed.GET("/apps/:slug/recent-activations", s.adminListRecentActivations)
 			authed.POST("/apps/:slug/activations/:id/unbind", s.adminUnbindActivation)
+			// 激活码可用设备数运营操作（显式发起，不改自动联动语义）：
+			// 单卡调整 + 产品下批量同步；均 log 记审计（操作前后值）
+			authed.PUT("/apps/:slug/cdks/:code/max-devices", s.adminUpdateCDKMaxDevices)
+			authed.POST("/apps/:slug/cdks/sync-max-devices", s.adminSyncCDKMaxDevices)
 
 			// 埋点看板（设计见 docs/tracking-design.md）
 			authed.GET("/analytics/summary", s.adminAnalyticsSummary)
@@ -336,7 +340,7 @@ func (s *Server) adminReissueCDK(c *gin.Context) {
 	}
 	maxUses := order.ActivationLimit
 	if maxUses <= 0 {
-		maxUses = 2
+		maxUses = 3
 	}
 	// 订单等级由下单请求指定并落库；空值只可能是异常数据，拒绝补发而不是兜底默认等级。
 	if order.LicenseLevel == "" {

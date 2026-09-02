@@ -908,6 +908,26 @@ z-ffmpeg 等其他自有维度需新增对应聚合（`payload->'events'` 等）
 - **说明**：仅改"创建时默认"，存量产品与已发 CDK 的 `max_devices` 不受影响
   （快照语义，见 2.51 讨论）；cdks.max_devices 发卡时仍显式跟随产品限额快照。
 
+### 2.53 ✅ 激活码设备数运营三件套（2026-09-02）
+
+落实 2.51 讨论定性的三项改进（快照语义保留，补齐运营能力与发卡窗口）：
+
+- **单卡调整**：`store.UpdateCDKMaxDevices`（Postgres/Memory 双实现，已拉黑卡拒绝）+
+  `PUT /admin/apps/:slug/cdks/:code/max-devices`（1-100 校验）；管理端「设备绑定」页
+  查询到激活码后可内联调整；服务端 `log.Printf` 记审计（code / 旧值 → 新值）；
+- **下单快照**：`orders` 加 `activation_limit` 列（`NOT NULL DEFAULT 0`，0=存量单无快照，
+  幂等迁移），`CreateOrder` 落库快照；订单读路径改为
+  `COALESCE(c.max_devices, NULLIF(o.activation_limit, 0), a.activation_limit)`
+  ——卡值 > 下单快照 > 产品级实时值：正常发卡用快照堵住"下单→发卡"窗口内产品限额
+  被改导致卡与购买页展示不一致；补发继承管理员调整过的旧卡值；存量单保持旧行为；
+- **批量同步**：`store.SyncCDKMaxDevicesByApp`（只动未作废卡，返回影响行数）+
+  `POST /admin/apps/:slug/cdks/sync-max-devices`（body 缺省用产品当前限额）；
+  管理端「设备绑定」页标题旁按钮，双 confirm 显式发起，不做自动联动（不侵犯已购权益）；
+- **顺带**：补发兜底 `maxUses <= 0 → 2` 改为 3（2.52 遗漏点）；
+- **验证**：`TestPGOrderActivationLimitSnapshot`（PG 集成：快照三场景优先级）、
+  `TestAdminCDKMaxDevices`（单卡调整/校验拒绝/拉黑拒绝/批量同步）全绿；
+  `go test ./...` 全绿、`npm run build` 成功、dev 库迁移生效。
+
 ## 3. 当前本地运行方式
 
 **一键脚本**（推荐）：

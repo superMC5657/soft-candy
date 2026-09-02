@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -333,4 +334,88 @@ func (s *Server) adminUnbindActivation(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"unbound": true})
+}
+
+// ---- 激活码可用设备数运营操作（显式发起，均 log 记审计前后值） ----
+
+type adminCDKLimitReq struct {
+	MaxDevices int `json:"maxDevices"`
+}
+
+// adminUpdateCDKMaxDevices 调整单张激活码的可用设备数。
+// PUT /api/v1/admin/apps/:slug/cdks/:code/max-devices
+func (s *Server) adminUpdateCDKMaxDevices(c *gin.Context) {
+	slug := c.Param("slug")
+	var req adminCDKLimitReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_REQUEST", "请求体格式错误")
+		return
+	}
+	if req.MaxDevices <= 0 || req.MaxDevices > 100 {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_MAX_DEVICES", "单个激活码可用设备数应为 1-100")
+		return
+	}
+
+	ctx := c.Request.Context()
+	cdkRecord, err := s.Store.GetCDKByCode(ctx, c.Param("code"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "CDK_NOT_FOUND", "激活码不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	if cdkRecord.AppSlug != slug {
+		s.apiError(c, http.StatusUnprocessableEntity, "APP_MISMATCH", "该激活码不属于此应用")
+		return
+	}
+	if err := s.Store.UpdateCDKMaxDevices(ctx, cdkRecord.ID, req.MaxDevices); err != nil {
+		if errors.Is(err, store.ErrRevoked) {
+			s.apiError(c, http.StatusUnprocessableEntity, "CDK_UNAVAILABLE", "该激活码已作废，无法调整")
+			return
+		}
+		s.serverError(c, err)
+		return
+	}
+	log.Printf("[admin] 调整激活码可用设备数（审计）: code=%s app=%s %d→%d",
+		cdkRecord.Code, slug, cdkRecord.MaxUses, req.MaxDevices)
+	c.JSON(http.StatusOK, gin.H{"code": cdkRecord.Code, "maxDevices": req.MaxDevices, "oldMaxDevices": cdkRecord.MaxUses})
+}
+
+// adminSyncCDKMaxDevices 将产品下全部未作废激活码的可用设备数显式同步为指定值；
+// body 缺省时用产品当前 activation_limit。已购权益不被自动联动，仅管理员主动触发。
+// POST /api/v1/admin/apps/:slug/cdks/sync-max-devices
+func (s *Server) adminSyncCDKMaxDevices(c *gin.Context) {
+	slug := c.Param("slug")
+	var req adminCDKLimitReq
+	_ = c.ShouldBindJSON(&req) // body 可选
+
+	ctx := c.Request.Context()
+	app, err := s.Store.GetAppBySlug(ctx, slug)
+	if errors.Is(err, store.ErrNotFound) {
+		s.apiError(c, http.StatusNotFound, "APP_NOT_FOUND", "产品不存在")
+		return
+	}
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+
+	maxDevices := req.MaxDevices
+	if maxDevices == 0 {
+		maxDevices = app.ActivationLimit
+	}
+	if maxDevices <= 0 || maxDevices > 100 {
+		s.apiError(c, http.StatusUnprocessableEntity, "INVALID_MAX_DEVICES", "单个激活码可用设备数应为 1-100")
+		return
+	}
+
+	updated, err := s.Store.SyncCDKMaxDevicesByApp(ctx, app.ID, maxDevices)
+	if err != nil {
+		s.serverError(c, err)
+		return
+	}
+	log.Printf("[admin] 批量同步激活码可用设备数（审计）: app=%s →%d updated=%d", slug, maxDevices, updated)
+	c.JSON(http.StatusOK, gin.H{"slug": slug, "maxDevices": maxDevices, "updated": updated})
 }

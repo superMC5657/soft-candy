@@ -12,7 +12,9 @@ import {
   generateKeypair,
   listActivations,
   listRecentActivations,
-  unbindActivation
+  unbindActivation,
+  updateCdkMaxDevices,
+  syncCdkMaxDevices
 } from '../../api/admin'
 
 const apps = ref([])
@@ -43,6 +45,11 @@ const activationCode = ref('')
 const cdkInfo = ref(null)
 const activations = ref([])
 const activationLoading = ref(false)
+const limitDraft = ref(0)
+const limitSaving = ref(false)
+const syncSaving = ref(false)
+
+const currentApp = computed(() => apps.value.find((a) => a.slug === slug.value))
 
 // 未查询状态：展示该产品最近激活记录（最多 100 条），前端分页，每页条数可设置
 const recentActivations = ref([])
@@ -207,6 +214,7 @@ async function searchActivations() {
   try {
     const data = await listActivations(slug.value, code)
     cdkInfo.value = data.cdk
+    limitDraft.value = data.cdk.maxUses
     activations.value = data.activations
   } catch (e) {
     cdkInfo.value = null
@@ -226,6 +234,50 @@ async function doUnbind(item) {
     else loadRecent()
   } catch (e) {
     show(e.message ?? '解绑失败', 'err')
+  }
+}
+
+// 调整单张激活码可用设备数（服务端 log 记审计）
+async function doUpdateLimit() {
+  const max = Number(limitDraft.value)
+  if (!Number.isInteger(max) || max < 1 || max > 100) {
+    show('设备数应为 1-100 的整数', 'err')
+    return
+  }
+  if (!window.confirm(`将激活码 ${cdkInfo.value.code} 的可用设备数调整为 ${max} 台？`)) return
+  limitSaving.value = true
+  try {
+    await updateCdkMaxDevices(slug.value, cdkInfo.value.code, max)
+    show(`已调整：${cdkInfo.value.maxUses} → ${max} 台设备`)
+    searchActivations()
+  } catch (e) {
+    show(e.message ?? '调整失败', 'err')
+  } finally {
+    limitSaving.value = false
+  }
+}
+
+// 批量将本产品全部未作废激活码的设备数同步为指定值（显式操作，非自动联动）
+async function doSyncLimit() {
+  const raw = window.prompt(
+    '输入本产品全部未作废激活码的可用设备数（1-100，取消则不操作）：',
+    currentApp.value?.activationLimit ?? ''
+  )
+  if (raw === null) return
+  const max = Number(raw)
+  if (!Number.isInteger(max) || max < 1 || max > 100) {
+    show('设备数应为 1-100 的整数', 'err')
+    return
+  }
+  if (!window.confirm(`确定将「${slug.value}」下全部未作废激活码的可用设备数同步为 ${max} 台？此操作影响所有已发激活码。`)) return
+  syncSaving.value = true
+  try {
+    const data = await syncCdkMaxDevices(slug.value, max)
+    show(`已同步 ${data.updated} 张激活码为 ${data.maxDevices} 台设备`)
+  } catch (e) {
+    show(e.message ?? '同步失败', 'err')
+  } finally {
+    syncSaving.value = false
   }
 }
 
@@ -363,7 +415,12 @@ onMounted(async () => {
     </div>
 
     <div class="activation-section">
-      <h2>设备绑定</h2>
+      <div class="section-head">
+        <h2>设备绑定</h2>
+        <button class="btn btn-secondary" :disabled="syncSaving" @click="doSyncLimit">
+          {{ syncSaving ? '同步中…' : '批量同步全部激活码设备数' }}
+        </button>
+      </div>
       <form class="activation-search" @submit.prevent="searchActivations">
         <input v-model="activationCode" placeholder="输入激活码查询已绑定设备，留空显示最近激活" />
         <button class="btn btn-primary" type="submit" :disabled="activationLoading || recentLoading">{{ activationLoading ? '查询中…' : '查询' }}</button>
@@ -373,6 +430,10 @@ onMounted(async () => {
         <span>等级：{{ cdkInfo.licenseLevel }}</span>
         <span>已用：{{ cdkInfo.used }} / {{ cdkInfo.maxUses }}</span>
         <span>状态：{{ cdkInfo.revoked ? '已作废' : cdkInfo.orderStatus }}</span>
+        <span v-if="!cdkInfo.revoked" class="cdk-limit-edit">
+          <input v-model.number="limitDraft" class="limit-input" type="number" min="1" max="100" />
+          <button class="btn btn-secondary" :disabled="limitSaving" @click="doUpdateLimit">调整设备数</button>
+        </span>
       </div>
 
       <div v-else class="recent-toolbar">
@@ -731,8 +792,27 @@ tr:last-child td {
   display: flex;
   gap: 20px;
   flex-wrap: wrap;
+  align-items: center;
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cdk-limit-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.limit-input {
+  width: 64px;
+  padding: 4px 8px;
 }
 
 .recent-toolbar {
